@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Paperdesk</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="vendor/pdfjs/pdf_viewer.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <button id="home" class="brand" title="Go to your library">Paperdesk</button>
+  <form id="open" role="search">
+    <label class="sr" for="q">Paper to open</label>
+    <input id="q" autocomplete="off" spellcheck="false" placeholder="DOI, arXiv ID, link or title">
+    <button class="solid">Open paper</button>
+  </form>
+  <label class="btn" tabindex="0" id="upLabel">Upload PDF<input id="file" type="file" accept="application/pdf,.pdf" hidden></label>
+  <button id="settings" class="btn">Settings</button>
+</header>
+<div id="status" role="status" aria-live="polite"></div>
+
+<main id="library" hidden></main>
+
+<main id="desk" hidden>
+  <nav id="rail" aria-label="About this paper"></nav>
+  <section id="panel" tabindex="-1" aria-live="off"></section>
+  <div id="grip" role="separator" aria-orientation="vertical" aria-label="Resize panels" tabindex="0"></div>
+  <section id="reader" aria-label="Paper">
+    <div class="tools">
+      <button id="prev" class="btn" title="Previous page" aria-label="Previous page">‹</button>
+      <label class="pageno"><span class="sr">Page</span><input id="pageNo" inputmode="numeric" value="1"> of <span id="pageMax">?</span></label>
+      <button id="next" class="btn" title="Next page" aria-label="Next page">›</button>
+      <button id="back" class="btn" hidden>Back to where I was</button>
+      <span class="gap"></span>
+      <label class="sr" for="find">Find in paper</label>
+      <input id="find" type="search" placeholder="Find in paper"><span id="findCount"></span>
+      <button id="zout" class="btn" aria-label="Zoom out">−</button>
+      <button id="zin" class="btn" aria-label="Zoom in">+</button>
+      <button id="fit" class="btn">Fit width</button>
+    </div>
+    <div class="stage"><div id="viewerBox"><div id="viewer" class="pdfViewer"></div></div><div id="noPdf" hidden></div></div>
+  </section>
+</main>
+
+<div id="pop" role="dialog" aria-label="Reference" hidden></div>
+<div id="tip" hidden></div>
+<div id="drop" hidden>Drop the PDF to open it</div>
+<dialog id="dlg"></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>

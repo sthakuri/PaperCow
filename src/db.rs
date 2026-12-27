@@ -1,0 +1,157 @@
+//! The local library: papers, their text, chat history, cached results.
+
+use crate::{http::now, model::Work};
+use anyhow::{Result, anyhow};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub fn open(dir: &Path) -> Result<Connection> {
+    let c = Connection::open(dir.join("library.db"))?;
+    c.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+         CREATE TABLE IF NOT EXISTS papers(
+            id INTEGER PRIMARY KEY, work TEXT NOT NULL, has_pdf INTEGER NOT NULL DEFAULT 0,
+            pages TEXT NOT NULL DEFAULT '[]', topic_query TEXT NOT NULL DEFAULT '',
+            analysis TEXT, matched INTEGER NOT NULL DEFAULT 1, added_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS chat(
+            id INTEGER PRIMARY KEY, paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+            role TEXT NOT NULL, text TEXT NOT NULL, meta TEXT NOT NULL DEFAULT '{}', at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS http_cache(url TEXT PRIMARY KEY, body TEXT, fetched_at INTEGER NOT NULL);
+         CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(text, paper_id UNINDEXED, page UNINDEXED, tokenize='porter unicode61');",
+    )?;
+    c.execute("DELETE FROM http_cache WHERE fetched_at<?1", [now() - 30 * 86400])?;
+    Ok(c)
+}
+
+#[derive(Clone, Serialize)]
+pub struct Paper {
+    pub id: i64,
+    pub work: Work,
+    pub has_pdf: bool,
+    #[serde(skip)]
+    pub pages: Vec<String>,
+    pub text_chars: usize,
+    pub topic_query: String,
+    #[serde(skip)]
+    pub analysis: Option<Value>,
+    /// False when an uploaded PDF could not be tied to a published record.
+    pub matched: bool,
+    pub added_at: i64,
+}
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Paper> {
+    let pages: Vec<String> = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
+    Ok(Paper {
+        id: r.get(0)?,
+        work: serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default(),
+        has_pdf: r.get(2)?,
+        text_chars: pages.iter().map(|p| p.trim().len()).sum(),
+        pages,
+        topic_query: r.get(4)?,
+        analysis: r.get::<_, Option<String>>(5)?.and_then(|s| serde_json::from_str(&s).ok()),
+        matched: r.get(6)?,
+        added_at: r.get(7)?,
+    })
+}
+const COLS: &str = "id,work,has_pdf,pages,topic_query,analysis,matched,added_at";
+
+pub fn all(c: &Connection) -> Result<Vec<Paper>> {
+    let mut s = c.prepare(&format!("SELECT {COLS} FROM papers ORDER BY added_at DESC, id DESC"))?;
+    Ok(s.query_map([], row)?.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn get(c: &Connection, id: i64) -> Result<Paper> {
+    c.query_row(&format!("SELECT {COLS} FROM papers WHERE id=?1"), [id], row)
+        .optional()?.ok_or_else(|| anyhow!("That paper is not in your library"))
+}
+
+pub fn find(c: &Connection, w: &Work) -> Result<Option<Paper>> {
+    Ok(all(c)?.into_iter().find(|p| p.matched && p.work.same_as(w)))
+}
+
+pub fn insert(c: &Connection, w: &Work, matched: bool) -> Result<i64> {
+    c.execute("INSERT INTO papers(work,matched,added_at) VALUES(?1,?2,?3)",
+        params![serde_json::to_string(w)?, matched, now()])?;
+    Ok(c.last_insert_rowid())
+}
+
+pub fn set_work(c: &Connection, id: i64, w: &Work) -> Result<()> {
+    c.execute("UPDATE papers SET work=?2, matched=1 WHERE id=?1", params![id, serde_json::to_string(w)?])?;
+    Ok(())
+}
+
+pub fn set_topic(c: &Connection, id: i64, q: &str) -> Result<()> {
+    c.execute("UPDATE papers SET topic_query=?2 WHERE id=?1", params![id, q])?;
+    Ok(())
+}
+
+pub fn set_analysis(c: &Connection, id: i64, a: &Value) -> Result<()> {
+    c.execute("UPDATE papers SET analysis=?2 WHERE id=?1", params![id, a.to_string()])?;
+    Ok(())
+}
+
+pub fn set_text(c: &mut Connection, id: i64, pages: &[String]) -> Result<()> {
+    let t = c.transaction()?;
+    t.execute("UPDATE papers SET has_pdf=1, pages=?2, analysis=NULL WHERE id=?1", params![id, serde_json::to_string(pages)?])?;
+    t.execute("DELETE FROM chunks WHERE paper_id=?1", [id])?;
+    for (i, p) in pages.iter().enumerate() {
+        for ch in chunk(p, 1200) {
+            t.execute("INSERT INTO chunks(text,paper_id,page) VALUES(?1,?2,?3)", params![ch, id, (i + 1) as i64])?;
+        }
+    }
+    t.commit()?;
+    Ok(())
+}
+
+fn chunk(page: &str, size: usize) -> Vec<String> {
+    let (mut out, mut cur) = (vec![], String::new());
+    for line in page.lines().filter(|l| !l.trim().is_empty()) {
+        if cur.len() + line.len() > size && !cur.is_empty() { out.push(std::mem::take(&mut cur)) }
+        cur += line;
+        cur.push('\n');
+    }
+    if cur.trim().len() > 20 { out.push(cur) }
+    out
+}
+
+pub fn delete(c: &mut Connection, id: i64) -> Result<()> {
+    let t = c.transaction()?;
+    t.execute("DELETE FROM chunks WHERE paper_id=?1", [id])?;
+    t.execute("DELETE FROM papers WHERE id=?1", [id])?;
+    t.commit()?;
+    Ok(())
+}
+
+/// Best-matching passages (BM25), as (page, text).
+pub fn search(c: &Connection, id: i64, query: &str, limit: usize) -> Result<Vec<(usize, String)>> {
+    const STOP: &[&str] = &["the","and","for","are","was","were","what","which","how","does","did","this","that","with","from","paper","they","their","is","of","in","a","an","to","do","it","on","by","who","why","when","where","authors","about","there","any","can","be","or","as"];
+    let words: Vec<String> = query.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 1 && !STOP.contains(&w.to_lowercase().as_str()))
+        .map(|w| format!("\"{w}\"")).collect();
+    if words.is_empty() { return Ok(vec![]) }
+    let mut s = c.prepare("SELECT page,text FROM chunks WHERE chunks MATCH ?1 AND paper_id=?2 ORDER BY bm25(chunks) LIMIT ?3")?;
+    Ok(s.query_map(params![words.join(" OR "), id, limit as i64], |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn chat_add(c: &Connection, id: i64, role: &str, text: &str, meta: &Value) -> Result<i64> {
+    c.execute("INSERT INTO chat(paper_id,role,text,meta,at) VALUES(?1,?2,?3,?4,?5)",
+        params![id, role, text, meta.to_string(), now()])?;
+    Ok(c.last_insert_rowid())
+}
+
+pub fn chat_all(c: &Connection, id: i64) -> Result<Vec<Value>> {
+    let mut s = c.prepare("SELECT role,text,meta FROM chat WHERE paper_id=?1 ORDER BY id")?;
+    Ok(s.query_map([id], |r| {
+        let meta: String = r.get(2)?;
+        Ok(json!({"role": r.get::<_, String>(0)?, "text": r.get::<_, String>(1)?,
+                  "meta": serde_json::from_str::<Value>(&meta).unwrap_or_default()}))
+    })?.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn chat_clear(c: &Connection, id: i64) -> Result<()> {
+    c.execute("DELETE FROM chat WHERE paper_id=?1", [id])?;
+    Ok(())
+}

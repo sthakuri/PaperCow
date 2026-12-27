@@ -1,0 +1,37 @@
+[package]
+name = "paperdesk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+description = "A local research-paper reader: PDF, citations, people, methodology, quality score and chat"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["multipart"] }
+clap = { version = "4", features = ["derive"] }
+directories = "6"
+futures-util = "0.3"
+open = "5"
+pdf_oxide = { version = "0.3", default-features = false }
+regex = "1"
+reqwest = { version = "0.13", features = ["json", "stream", "gzip"] }
+roxmltree = "0.21"
+rusqlite = { version = "0.44", features = ["bundled"] }
+rust-embed = { version = "8", features = ["mime-guess"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+url = "2"
+urlencoding = "2"
+
+[dev-dependencies]
+reqwest = { version = "0.13", features = ["json", "multipart"] }
+tempfile = "3"
+
+[profile.release]
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
