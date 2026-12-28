@@ -25,7 +25,7 @@ export async function api(path, body, method) {
       headers: { "x-paperdesk": "1", ...(body && !form ? { "content-type": "application/json" } : {}) },
       body: body ? (form ? body : JSON.stringify(body)) : undefined,
     });
-  } catch { throw new Error("Paperdesk is not running. Start it again, then reload this page."); }
+  } catch { throw new Error("PaperDesk is not running. Start it again, then reload this page."); }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || (r.status === 413 ? "That file is larger than 100 MB" : `Something went wrong (${r.status})`));
   return d;

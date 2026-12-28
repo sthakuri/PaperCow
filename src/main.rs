@@ -1,4 +1,4 @@
-//! Paperdesk: a research-paper reader that runs on your own computer.
+//! PaperDesk: a research-paper reader that runs on your own computer.
 
 mod config;
 mod db;
@@ -87,7 +87,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await
         .with_context(|| format!("port {} is taken; try --port {}", args.port, args.port.wrapping_add(1)))?;
     let mut url = format!("http://127.0.0.1:{}/", listener.local_addr()?.port());
-    println!("Paperdesk is running at {url}\nLibrary: {}\nPress Ctrl+C to stop.", dir.display());
+    println!("PaperDesk is running at {url}\nLibrary: {}\nPress Ctrl+C to stop.", dir.display());
     if let Some(p) = args.paper { url += &format!("#open={}", urlencoding::encode(&p)) }
     if !args.no_open { let _ = open::that_detached(&url); }
     axum::serve(listener, router(app)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;

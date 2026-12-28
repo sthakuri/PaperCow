@@ -1,4 +1,4 @@
-# Paperdesk
+# PaperDesk
 
 A research-paper reader written in Rust. It runs on your own computer and opens in your browser: the PDF on the right, everything around the paper on the left.
 
@@ -13,7 +13,7 @@ cargo run --release
 The first build takes several minutes. To open a paper straight away:
 
 ```
-cargo run --release -- 10.1145/3485498
+cargo run --release -- 10.1109/tse.2025.3641486
 ```
 
 To install it as a command: `cargo install --path .`, then run `paperdesk`.
@@ -79,4 +79,4 @@ tests/e2e.rs      full run against stand-in services
 
 ## Licenses
 
-Paperdesk: MIT. Bundled: [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0) and Atkinson Hyperlegible Next (SIL Open Font License); see `web/vendor`.
+PaperDesk: MIT. Bundled: [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0) and Atkinson Hyperlegible Next (SIL Open Font License); see `web/vendor`.

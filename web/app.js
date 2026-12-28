@@ -61,7 +61,7 @@ function show(r) {
   if (!same) S.tab = "overview";
   $("library").hidden = true;
   $("desk").hidden = false;
-  document.title = r.paper.work.title + " | Paperdesk";
+  document.title = r.paper.work.title + " | PaperDesk";
   const want = "#paper=" + S.id;
   if (location.hash !== want) history.pushState(null, "", want);
   $("q").value = "";
@@ -82,7 +82,7 @@ async function library() {
   reader.close();
   hidePop();
   S.id = 0;
-  document.title = "Paperdesk";
+  document.title = "PaperDesk";
   $("desk").hidden = true;
   const box = $("library");
   box.hidden = false;
@@ -93,7 +93,7 @@ async function library() {
     return fill(box, el("h1", {}, "Open your first paper"),
       el("p", { class: "sub" }, "Paste a DOI, arXiv ID, link or title above, or drop a PDF anywhere on this page."),
       el("div", { class: "start" }, el("span", { class: "soft" }, "Or try one of these:"),
-        [["10.1145/3485498", "Translating C to safer Rust (DOI)"], ["1706.03762", "Attention Is All You Need (arXiv)"]]
+        [["10.1109/tse.2025.3641486", "C2SaferRust (DOI)"], ["1706.03762", "Attention Is All You Need (arXiv)"]]
           .map(([k, t]) => el("button", { class: "text", onclick: () => openPaper(k) }, t))));
   }
   fill(box, el("h1", {}, "Your library"), el("p", { class: "sub soft" }, `${plural(papers.length, "paper")}, newest first`),
