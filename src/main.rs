@@ -27,7 +27,7 @@ use config::{Endpoints, Settings};
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, MutexGuard, RwLock}};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, MutexGuard, RwLock, atomic::{AtomicBool, Ordering}}};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -51,6 +51,8 @@ pub struct Inner {
     pub eps: Endpoints,
     settings: RwLock<Settings>,
     dir: PathBuf,
+    /// One Zotero sync at a time.
+    syncing: AtomicBool,
 }
 pub type App = Arc<Inner>;
 
@@ -82,7 +84,7 @@ async fn main() -> anyhow::Result<()> {
     let conn = Arc::new(Mutex::new(db::open(&dir)?));
     let app: App = Arc::new(Inner {
         http: http::Http::new(conn.clone())?, db: conn, eps: Endpoints::from_env(),
-        settings: RwLock::new(Settings::load(&dir)?), dir: dir.clone(),
+        settings: RwLock::new(Settings::load(&dir)?), dir: dir.clone(), syncing: AtomicBool::new(false),
     });
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await
         .with_context(|| format!("port {} is taken; try --port {}", args.port, args.port.wrapping_add(1)))?;
@@ -118,6 +120,9 @@ fn router(app: App) -> Router {
         .route("/api/authors/{id}", get(author))
         .route("/api/settings", get(settings).post(save_settings))
         .route("/api/cache", delete(clear_cache))
+        .route("/api/zotero/groups", get(zotero_groups))
+        .route("/api/zotero/collections", get(zotero_collections))
+        .route("/api/zotero/sync", post(zotero_sync))
         .fallback(get(asset))
         .layer(DefaultBodyLimit::max(pdf::MAX_PDF + 1024 * 1024))
         .layer(middleware::from_fn(guard))
@@ -384,6 +389,9 @@ async fn settings(State(a): State<App>) -> Out {
         "provider": e.provider, "model": s.model, "default_claude_model": config::DEFAULT_CLAUDE_MODEL, "openai_base": s.openai_base, "context_chars": s.context_chars,
         "has": {"openalex_key": !e.openalex_key.is_empty(), "s2_key": !e.s2_key.is_empty(), "anthropic_key": !e.anthropic_key.is_empty(), "openai_key": !e.openai_key.is_empty()},
         "ai_ready": e.ai_ready(), "data_dir": a.dir.display().to_string(),
+        "zotero": {"mode": s.zotero_mode, "user": s.zotero_user, "has_key": !e.zotero_key.is_empty(),
+                   "group": s.zotero_group, "group_name": s.zotero_group_name,
+                   "collection": s.zotero_collection, "collection_name": s.zotero_collection_name},
     })))
 }
 
@@ -398,6 +406,21 @@ async fn save_settings(State(a): State<App>, _h: HeaderMap, Json(v): Json<Value>
         }
         if !v["provider"].is_null() { n.provider = serde_json::from_value(v["provider"].clone()).map_err(|_| anyhow!("Unknown AI provider"))? }
         if let Some(c) = v["context_chars"].as_u64() { n.context_chars = if c == 0 { 0 } else { (c as usize).clamp(4_000, 3_000_000) } }
+        let (mode, user) = (n.zotero_mode.clone(), n.zotero_user.clone());
+        for (k, slot) in [("zotero_mode", &mut n.zotero_mode), ("zotero_user", &mut n.zotero_user), ("zotero_key", &mut n.zotero_key),
+                          ("zotero_group", &mut n.zotero_group), ("zotero_group_name", &mut n.zotero_group_name),
+                          ("zotero_collection", &mut n.zotero_collection), ("zotero_collection_name", &mut n.zotero_collection_name)] {
+            if let Some(x) = v[k].as_str() { *slot = x.trim().to_string() }
+        }
+        if !matches!(n.zotero_mode.as_str(), "" | "local" | "web") { return Err(anyhow!("Unknown Zotero connection").into()) }
+        if !n.zotero_user.bytes().all(|b| b.is_ascii_digit()) { return Err(anyhow!("The Zotero user ID is a number. It is shown on zotero.org/settings/keys.").into()) }
+        if !n.zotero_collection.is_empty() && !sources::zotero::is_key(&n.zotero_collection) { return Err(anyhow!("Unknown Zotero collection").into()) }
+        if !sources::zotero::is_group(&n.zotero_group) { return Err(anyhow!("A Zotero group ID is a number").into()) }
+        // Another account: the old group and collection may not be in it.
+        if (n.zotero_mode != mode || n.zotero_user != user) && v["zotero_collection"].is_null() {
+            for f in [&mut n.zotero_group, &mut n.zotero_group_name, &mut n.zotero_collection, &mut n.zotero_collection_name] { f.clear() }
+        }
+        if n.zotero_group.is_empty() { n.zotero_group_name.clear() }
         if !n.openai_base.is_empty() && !n.openai_base.starts_with("http") { return Err(anyhow!("The server address must start with http:// or https://").into()) }
         if let Some(w) = v["weights"].as_object() {
             n.weights = w.iter().filter(|(k, _)| score::is_metric(k)).filter_map(|(k, x)| Some((k.clone(), x.as_f64()?.clamp(0.0, 100.0)))).collect();
@@ -406,6 +429,48 @@ async fn save_settings(State(a): State<App>, _h: HeaderMap, Json(v): Json<Value>
         *s = n;
     }
     settings(State(a)).await
+}
+
+// ---- Zotero ----
+
+async fn zotero_groups(State(a): State<App>) -> Out {
+    Ok(Json(json!({"groups": sources::zotero::groups(&a).await?})))
+}
+
+/// `?group=ID` lists a group's collections; without it, the user's own.
+async fn zotero_collections(State(a): State<App>, Query(q): Q) -> Out {
+    let g = q.get("group").map_or("", |g| g.trim());
+    Ok(Json(json!({"collections": sources::zotero::collections(&a, g).await?})))
+}
+
+/// Bring in the linked collection's papers, reporting each one as it goes.
+async fn zotero_sync(State(a): State<App>) -> Out<Response> {
+    let st = a.settings();
+    let (group, coll) = (st.zotero_group, st.zotero_collection);
+    let items = sources::zotero::items(&a, &group, &coll).await?;
+    if a.syncing.swap(true, Ordering::SeqCst) { return Err(anyhow!("A Zotero sync is already running").into()) }
+    let (tx, out) = tokio::sync::mpsc::channel::<Result<Event, std::convert::Infallible>>(64);
+    tokio::spawn(async move {
+        let ev = |k: &str, v: Value| Ok(Event::default().event(k).data(v.to_string()));
+        let before = db::all(&a.db()).map(|p| p.len()).unwrap_or(0);
+        let (total, mut missing, mut problem) = (items.len(), vec![], None);
+        for (i, it) in items.iter().enumerate() {
+            // Keeps going if the page is closed; the next visit shows the result.
+            let _ = tx.send(ev("item", json!({"n": i + 1, "total": total, "title": it.title}))).await;
+            let seen = sources::zotero::seen_key(&group, &it.key);
+            if db::zotero_seen(&a.db(), &seen).unwrap_or(false) { continue }
+            match papers::from_zotero(&a, &group, it).await {
+                Ok(papers::Brought::Paper(id)) => { let _ = db::zotero_mark(&a.db(), &seen, id); }
+                Ok(papers::Brought::Missing(why)) => missing.push(json!({"title": it.title, "why": why})),
+                Err(e) => { problem = Some(e.to_string()); break }
+            }
+        }
+        let added = db::all(&a.db()).map(|p| p.len()).unwrap_or(0).saturating_sub(before);
+        a.syncing.store(false, Ordering::SeqCst);
+        let _ = tx.send(ev("done", json!({"total": total, "added": added, "missing": missing, "problem": problem}))).await;
+    });
+    let stream = futures_util::stream::unfold(out, |mut r| async move { r.recv().await.map(|x| (x, r)) });
+    Ok(Sse::new(stream).into_response())
 }
 
 async fn clear_cache(State(a): State<App>) -> Out {

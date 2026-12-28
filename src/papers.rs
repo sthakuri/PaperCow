@@ -1,6 +1,6 @@
 //! Opening papers: from an identifier, a link, a title or an uploaded file.
 
-use crate::{App, db, http, ids::{self, Ident}, model::{Work, squash}, pdf, sources::{arxiv, openalex, plain, s2}};
+use crate::{App, db, http, ids::{self, Ident}, model::{Work, squash}, pdf, sources::{arxiv, openalex, plain, s2, zotero}};
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -140,13 +140,60 @@ pub async fn open(app: &App, input: &str) -> Result<Opened> {
 }
 
 async fn add(app: &App, w: Work) -> Result<(i64, Vec<String>)> {
-    let old = db::find(&app.db(), &w)?;
-    let id = match &old {
-        Some(p) => p.id,
-        None => db::insert(&app.db(), &w, true)?,
-    };
+    let (id, old) = keep(app, &w)?;
     if old.is_some_and(|p| p.has_pdf) { return Ok((id, vec![])) }
     Ok((id, fetch_pdf(app, id, &w).await.err().map(|e| e.to_string()).into_iter().collect()))
+}
+
+/// The library's copy of a paper, added if it is new. Also returns the copy that was already there.
+fn keep(app: &App, w: &Work) -> Result<(i64, Option<db::Paper>)> {
+    let old = db::find(&app.db(), w)?;
+    let id = match &old {
+        Some(p) => p.id,
+        None => db::insert(&app.db(), w, true)?,
+    };
+    Ok((id, old))
+}
+
+/// How one Zotero item went.
+pub enum Brought { Paper(i64), Missing(String) }
+
+/// Bring one Zotero item into the library. Its PDF in Zotero is preferred
+/// to a free copy, since that is the one the user chose to keep.
+pub async fn from_zotero(app: &App, group: &str, it: &zotero::Item) -> Result<Brought> {
+    let mut found = None;
+    let mut why = String::new();
+    for t in &it.tries {
+        match resolve(app, t).await {
+            Ok(Found::Work(w)) => { found = Some(Ok(*w)); break }
+            Ok(Found::Pdf(b)) => { found = Some(Err(b)); break }
+            Ok(Found::Choices(_)) => why = "no record has exactly this title".into(),
+            Err(e) => {
+                // A spent allowance will fail every other item too.
+                if e.to_string().contains("allowance") { return Err(e) }
+                why = e.to_string();
+            }
+        }
+    }
+    match found {
+        Some(Ok(w)) => {
+            let (id, old) = keep(app, &w)?;
+            if !old.as_ref().is_some_and(|p| p.has_pdf) {
+                match zotero::pdf_of(app, group, it).await {
+                    Some((b, _)) => { let _ = attach(app, id, b).await; }
+                    None => { let _ = fetch_pdf(app, id, &w).await; }
+                }
+            }
+            Ok(Brought::Paper(id))
+        }
+        Some(Err(b)) => upload(app, b, "").await.map(|(id, _)| Brought::Paper(id)),
+        // Nothing to look it up by, but the PDF itself can be read and matched.
+        None => match zotero::pdf_of(app, group, it).await {
+            Some((b, name)) => upload(app, b, &name).await.map(|(id, _)| Brought::Paper(id)),
+            None if why.is_empty() => Ok(Brought::Missing("it has no DOI, link, title or PDF".into())),
+            None => Ok(Brought::Missing(why)),
+        },
+    }
 }
 
 /// Try each free copy in turn.

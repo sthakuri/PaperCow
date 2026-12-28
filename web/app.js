@@ -2,7 +2,7 @@ import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
 import { el, fill, svg, api, work, openKey, year, tip, norm, plural, pageChip, safeUrl } from "./ui.js";
 import { createReader } from "./reader.js";
 import { lineage, bars } from "./charts.js";
-import { renderChat } from "./chat.js";
+import { renderChat, events } from "./chat.js";
 import { openSettings } from "./settings.js";
 
 const $ = (id) => document.getElementById(id);
@@ -91,12 +91,12 @@ async function library() {
   try { papers = (await api("/library")).papers; } catch (e) { return say(e.message, true); }
   if (!papers.length) {
     return fill(box, el("h1", {}, "Open your first paper"),
-      el("p", { class: "sub" }, "Paste a DOI, arXiv ID, link or title above, or drop a PDF anywhere on this page."),
+      el("p", { class: "sub" }, "Paste a DOI, arXiv ID, link or title above, or drop a PDF anywhere on this page."), zoteroBar(),
       el("div", { class: "start" }, el("span", { class: "soft" }, "Or try one of these:"),
         [["10.1109/tse.2025.3641486", "C2SaferRust (DOI)"], ["1706.03762", "Attention Is All You Need (arXiv)"]]
           .map(([k, t]) => el("button", { class: "text", onclick: () => openPaper(k) }, t))));
   }
-  fill(box, el("h1", {}, "Your library"), el("p", { class: "sub soft" }, `${plural(papers.length, "paper")}, newest first`),
+  fill(box, el("h1", {}, "Your library"), el("p", { class: "sub soft" }, `${plural(papers.length, "paper")}, newest first`), zoteroBar(),
     el("ul", { class: "shelf" }, papers.map((p) => el("li", {},
       el("span", { class: "yr" }, p.work.year || "n.d."),
       el("div", {}, el("a", { class: "t", href: "#paper=" + p.id }, p.work.title || "Untitled"),
@@ -104,6 +104,87 @@ async function library() {
       el("button", { class: "btn", "aria-label": "Remove " + p.work.title, onclick: () => confirmRemove(p) }, "Remove")))));
 }
 const names = (a) => a.length > 3 ? `${a[0].name} and ${a.length - 1} others` : a.map((x) => x.name).join(", ");
+
+// ---- Zotero ----
+function zoteroBar() {
+  const bar = el("p", { class: "zbar small soft" });
+  api("/settings").then(({ zotero: z }) => {
+    const pick = el("button", { class: "text", onclick: pickCollection }, z.collection ? "Change" : "Link a Zotero collection");
+    if (!z.mode) return fill(bar, el("button", { class: "text", onclick: () => $("settings").click() }, "Connect Zotero"), " to bring in the papers of one of your collections.");
+    if (!z.collection) return fill(bar, pick);
+    fill(bar, "Linked to the Zotero collection ", el("strong", {}, z.collection_name), z.group_name && [" in ", el("strong", {}, z.group_name)], ". ",
+      el("button", { class: "text", onclick: zoteroSync }, "Sync now"), " · ", pick);
+  }).catch(() => {});
+  return bar;
+}
+
+async function pickCollection() {
+  const d = $("dlg");
+  say("Asking Zotero for your libraries…");
+  let z;
+  try { z = (await api("/settings")).zotero; } catch (e) { return say(e.message, true); }
+  const groups = await api("/zotero/groups").then((r) => r.groups).catch(() => null);
+  say("");
+  const known = (groups || []).some((g) => g.id === z.group);
+  const lib = el("select", { "aria-label": "Zotero library" }, el("option", { value: "" }, "My Library"),
+    (groups || []).map((g) => el("option", { value: g.id, selected: g.id === z.group }, g.name)),
+    el("option", { value: "other", selected: !!z.group && !known }, "Another group, by its ID…"));
+  const gid = el("input", { inputmode: "numeric", autocomplete: "off", placeholder: "Group ID, such as 1234567", value: known ? "" : z.group });
+  const gidRow = el("form", { class: "row", onsubmit: (e) => { e.preventDefault(); show(); } }, gid, el("button", { class: "btn" }, "Show collections"));
+  const note = el("p", { class: "small soft" }), list = el("ul", { class: "works" });
+  const chosen = () => (lib.value === "other" ? gid.value.trim() : lib.value);
+  async function show() {
+    gidRow.hidden = lib.value !== "other";
+    const g = chosen();
+    fill(list);
+    if (lib.value === "other" && !g) return fill(note, "The group ID is the number in the group’s address on zotero.org, as in zotero.org/groups/1234567.");
+    fill(note, "Loading collections…");
+    let cs;
+    try { cs = (await api("/zotero/collections" + (g ? "?group=" + encodeURIComponent(g) : ""))).collections; } catch (e) { if (g === chosen()) fill(note, e.message); return; }
+    if (g !== chosen()) return; // the choice changed while loading
+    const gname = !g ? "" : lib.value === "other" ? `group ${g}` : lib.selectedOptions[0].textContent;
+    fill(note, cs.length ? "" : "This library has no collections yet. Make one in Zotero, then try again.");
+    fill(list, cs.map((c) => el("li", {},
+      el("button", { class: "text t", onclick: async () => {
+        d.close();
+        try { await api("/settings", { zotero_group: g, zotero_group_name: gname, zotero_collection: c.key, zotero_collection_name: c.name }); } catch (e) { return say(e.message, true); }
+        zoteroSync();
+      } }, c.name),
+      el("span", { class: "small soft" }, plural(c.items, "item")))));
+  }
+  lib.onchange = show;
+  fill(d, el("h2", {}, "Which Zotero collection?"),
+    el("p", { class: "small soft" }, "Its papers come into your library now, and new ones each time you press Sync now. Nothing is changed in Zotero."),
+    el("label", { class: "f" }, "Library", lib, groups === null && el("span", { class: "small soft" }, "Your groups could not be listed. You can still type a group’s ID.")),
+    gidRow, note, list,
+    el("div", { class: "end" }, el("button", { class: "btn", onclick: () => d.close() }, "Cancel")));
+  d.showModal();
+  show();
+}
+
+let syncing = false;
+async function zoteroSync() {
+  if (syncing) return;
+  syncing = true;
+  say("Reading the Zotero collection…");
+  let done = null;
+  try {
+    const r = await fetch("/api/zotero/sync", { method: "POST", headers: { "x-paperdesk": "1" } });
+    if (!r.headers.get("content-type")?.startsWith("text/event-stream")) throw new Error((await r.json().catch(() => ({}))).error || `Something went wrong (${r.status})`);
+    for await (const [k, v] of events(r.body)) {
+      if (k === "item") say(`Bringing in ${v.n} of ${v.total} from Zotero: ${v.title}`);
+      if (k === "done") done = v;
+    }
+    if (!done) throw new Error("The connection dropped during the sync. Press Sync now to carry on.");
+  } catch (e) { syncing = false; return say(e.message, true); }
+  syncing = false;
+  if (!S.id) await library();
+  const out = [done.added ? `Added ${plural(done.added, "paper")} from Zotero.` : "No new papers from Zotero."];
+  const miss = done.missing;
+  if (miss.length) out.push(`${plural(miss.length, "item")} could not be found: ${miss.slice(0, 3).map((m) => `“${m.title}” (${m.why})`).join("; ")}${miss.length > 3 ? `; and ${miss.length - 3} more` : ""}. Open them by DOI or upload their PDFs.`);
+  if (done.problem) out.push(`Stopped early: ${done.problem}`);
+  miss.length || done.problem ? say(out.join(" "), true) : flash(out.join(" "));
+}
 
 function confirmRemove(p) {
   const d = $("dlg");
@@ -516,7 +597,7 @@ $("home").onclick = () => { location.hash ? (location.hash = "") : library(); };
 $("open").onsubmit = (e) => { e.preventDefault(); const v = $("q").value.trim(); v ? openPaper(v) : say("Type a DOI, arXiv ID, link or title first", true); };
 $("file").onchange = (e) => { uploadPdf(e.target.files[0]); e.target.value = ""; };
 $("upLabel").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
-$("settings").onclick = () => openSettings($("dlg"), () => { flash("Settings saved"); if (S.id) { S.data = {}; go(S.tab.startsWith("author") ? "people" : S.tab); } });
+$("settings").onclick = () => openSettings($("dlg"), () => { flash("Settings saved"); if (S.id) { S.data = {}; go(S.tab.startsWith("author") ? "people" : S.tab); } else library(); });
 addEventListener("popstate", route);
 addEventListener("keydown", (e) => { if (e.key === "Escape") hidePop(); });
 addEventListener("pointerdown", (e) => { if (!$("pop").contains(e.target)) hidePop(); });

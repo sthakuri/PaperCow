@@ -27,10 +27,22 @@ Options: `--port 8000`, `--data-dir ./my-library`, `--no-open`.
 | OpenAlex | Free. Without it you get a small daily allowance; with it, ten times more. Get this one first. |
 | Semantic Scholar | Free, on request. Similar papers and citation quotes load more reliably. |
 | AI model | Needed for real chat answers and the AI reading of the method. Use Claude (an Anthropic API key, billed by use) or any OpenAI-style server. |
+| Zotero | Brings the papers of one of your Zotero collections into the library. See below. |
 
 To keep the paper's text on your machine, use Ollama: choose "OpenAI-style server", address `http://localhost:11434/v1`, and the name of a model you have pulled.
 
-Keys can also come from `OPENALEX_API_KEY`, `S2_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`.
+Keys can also come from `OPENALEX_API_KEY`, `S2_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `ZOTERO_API_KEY`.
+
+### Zotero
+
+In Settings, under Zotero, connect one of two ways:
+
+- **Zotero app on this computer.** Needs Zotero 7, open, with "Allow other applications on this computer to communicate with Zotero" turned on (Zotero Settings, Advanced). No key, and nothing leaves your computer.
+- **Zotero web library.** Your user ID and an API key with read access, both from [zotero.org/settings/keys](https://www.zotero.org/settings/keys). Works without Zotero open, but only for what Zotero has synced.
+
+Then, in your library, choose **Link a Zotero collection**. Pick the library first: My Library, or one of your group libraries. If your groups can't be listed, choose "Another group, by its ID" and type the number from the group's address on zotero.org (zotero.org/groups/1234567). With the web library, the API key must be allowed to read that group. Pick the collection next. Its papers come in right away; press **Sync now** to bring in ones added since. Each item is looked up by its DOI, then arXiv ID, then link, then title. The PDF saved in Zotero is used when there is one, otherwise a free copy. A PDF on its own in the collection is read and matched like an upload.
+
+PaperDesk only reads from Zotero; it never changes your Zotero library. Items it cannot find are listed after the sync and tried again next time. A paper you remove from PaperDesk is not brought back by a later sync.
 
 ## What each panel does
 
@@ -59,7 +71,7 @@ Keys can also come from `OPENALEX_API_KEY`, `S2_API_KEY`, `ANTHROPIC_API_KEY` an
 
 ## Privacy
 
-The library, PDFs, chats and keys stay in one folder on your computer (shown in Settings). The server accepts connections from this computer only. Paper titles, IDs and topics go to the services above. The paper's text goes only to the AI provider you choose, and only when you chat or press "Read with AI".
+The library, PDFs, chats and keys stay in one folder on your computer (shown in Settings). The server accepts connections from this computer only. Paper titles, IDs and topics go to the services above. With the Zotero web library, your Zotero key goes only to zotero.org. The paper's text goes only to the AI provider you choose, and only when you chat or press "Read with AI".
 
 ## Code map
 

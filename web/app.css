@@ -40,6 +40,7 @@ label.btn{cursor:pointer;margin-left:auto}
 #library{overflow:auto;padding:2.5rem 1rem 4rem;flex:1}
 #library>*{max-width:60rem;margin-inline:auto}
 #library .sub{margin-top:.3rem}
+#library .zbar{margin-top:.6rem}
 .shelf{list-style:none;margin-top:1.5rem!important;border-top:1px solid var(--line)}
 .shelf li{display:grid;grid-template-columns:4.5rem 1fr auto;gap:1rem;padding:.9rem 0;border-bottom:1px solid var(--line);align-items:baseline}
 .shelf .yr{font-variant-numeric:tabular-nums;font-weight:700}

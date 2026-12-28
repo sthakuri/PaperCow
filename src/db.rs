@@ -18,6 +18,7 @@ pub fn open(dir: &Path) -> Result<Connection> {
          CREATE TABLE IF NOT EXISTS chat(
             id INTEGER PRIMARY KEY, paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
             role TEXT NOT NULL, text TEXT NOT NULL, meta TEXT NOT NULL DEFAULT '{}', at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS zotero_items(key TEXT PRIMARY KEY, paper_id INTEGER NOT NULL, at INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS http_cache(url TEXT PRIMARY KEY, body TEXT, fetched_at INTEGER NOT NULL);
          CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(text, paper_id UNINDEXED, page UNINDEXED, tokenize='porter unicode61');",
     )?;
@@ -134,6 +135,16 @@ pub fn search(c: &Connection, id: i64, query: &str, limit: usize) -> Result<Vec<
     let mut s = c.prepare("SELECT page,text FROM chunks WHERE chunks MATCH ?1 AND paper_id=?2 ORDER BY bm25(chunks) LIMIT ?3")?;
     Ok(s.query_map(params![words.join(" OR "), id, limit as i64], |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Zotero items already brought in. A paper removed here is not brought back by the next sync.
+pub fn zotero_seen(c: &Connection, key: &str) -> Result<bool> {
+    Ok(c.query_row("SELECT 1 FROM zotero_items WHERE key=?1", [key], |_| Ok(())).optional()?.is_some())
+}
+
+pub fn zotero_mark(c: &Connection, key: &str, paper_id: i64) -> Result<()> {
+    c.execute("INSERT OR REPLACE INTO zotero_items(key,paper_id,at) VALUES(?1,?2,?3)", params![key, paper_id, now()])?;
+    Ok(())
 }
 
 pub fn chat_add(c: &Connection, id: i64, role: &str, text: &str, meta: &Value) -> Result<i64> {

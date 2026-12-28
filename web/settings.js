@@ -5,7 +5,9 @@ export async function openSettings(d, done) {
   try { s = await api("/settings"); } catch (e) { fill(d, el("p", {}, e.message), el("button", { class: "btn", onclick: () => d.close() }, "Close")); return d.showModal(); }
   const link = (u, t) => el("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, t);
   const key = (k) => el("input", { type: "password", autocomplete: "off", name: k, placeholder: s.has[k] ? "Saved. Type to replace, or a space to remove." : "Not set" });
-  const f = { openalex_key: key("openalex_key"), s2_key: key("s2_key"), anthropic_key: key("anthropic_key"), openai_key: key("openai_key") };
+  const z = s.zotero;
+  const f = { openalex_key: key("openalex_key"), s2_key: key("s2_key"), anthropic_key: key("anthropic_key"), openai_key: key("openai_key"), zotero_key: key("zotero_key") };
+  if (z.has_key) f.zotero_key.placeholder = "Saved. Type to replace, or a space to remove.";
   const provider = el("select", {}, [["none", "None: show matching passages only"], ["anthropic", "Claude (Anthropic)"], ["openai", "OpenAI-style server, such as Ollama"]].map(([v, t]) => el("option", { value: v, selected: v === s.provider }, t)));
   const model = el("input", { value: s.model }), base = el("input", { value: s.openai_base, placeholder: "https://api.openai.com/v1" });
   const limit = el("input", { type: "number", min: 0, step: 1000, value: s.context_chars || "", placeholder: "Automatic" });
@@ -14,6 +16,14 @@ export async function openSettings(d, done) {
   const srv = row("Server address", base, "For Ollama on this computer: http://localhost:11434/v1");
   const okey = row("Server API key", f.openai_key, "Leave empty for Ollama.");
   const mrow = row("Model", model), lrow = row("Longest text to send, in characters", limit, "Longer papers are cut down to the best-matching parts.");
+  const zmode = el("select", {}, [["", "Not connected"], ["local", "Zotero app on this computer"], ["web", "Zotero web library (zotero.org)"]].map(([v, t]) => el("option", { value: v, selected: v === z.mode }, t)));
+  const zuser = el("input", { value: z.user, inputmode: "numeric", autocomplete: "off" });
+  const zlocal = el("p", { class: "small soft" }, "Needs Zotero 7, open, with “Allow other applications on this computer to communicate with Zotero” turned on in Zotero’s Settings, under Advanced. Nothing leaves this computer.");
+  const zuserRow = row("Zotero user ID", zuser, "Shown as “Your user ID” on ", link("https://www.zotero.org/settings/keys", "zotero.org/settings/keys"), ".");
+  const zkeyRow = row("Zotero API key", f.zotero_key, "Create one on the same page. It only needs to read your library.");
+  const zsync = () => { zlocal.hidden = zmode.value !== "local"; zuserRow.hidden = zkeyRow.hidden = zmode.value !== "web"; };
+  zmode.onchange = zsync;
+  zsync();
   const sync = () => {
     const p = provider.value;
     claude.hidden = p !== "anthropic";
@@ -26,7 +36,7 @@ export async function openSettings(d, done) {
   const err = el("p", { class: "nof", role: "alert" });
   fill(d, el("h2", {}, "Settings"), el("form", { onsubmit: async (e) => {
     e.preventDefault();
-    const body = { provider: provider.value, model: model.value, openai_base: base.value, context_chars: +limit.value || 0 };
+    const body = { provider: provider.value, model: model.value, openai_base: base.value, context_chars: +limit.value || 0, zotero_mode: zmode.value, zotero_user: zuser.value };
     for (const [k, i] of Object.entries(f)) if (i.value) body[k] = i.value; // untouched keys stay as they are
     try { await api("/settings", body); d.close(); done(); } catch (x) { err.textContent = x.message; }
   } },
@@ -35,6 +45,8 @@ export async function openSettings(d, done) {
   el("fieldset", {}, el("legend", {}, "Paper data"),
     row("OpenAlex key", f.openalex_key, "Free, and gives ten times more lookups a day. Get it at ", link("https://openalex.org/settings/api", "openalex.org"), "."),
     row("Semantic Scholar key", f.s2_key, "Optional. Makes similar papers and citation quotes load more reliably. ", link("https://www.semanticscholar.org/product/api", "Request one"), ".")),
+  el("fieldset", {}, el("legend", {}, "Zotero"), row("Connect to", zmode), zlocal, zuserRow, zkeyRow,
+    el("p", { class: "small soft" }, "Then choose a collection in your library to bring its papers in.")),
   el("p", { class: "small soft" }, `Everything is stored in ${s.data_dir} on this computer.`), err,
   el("div", { class: "end" }, el("button", { type: "button", class: "btn", onclick: async () => { try { await api("/cache", null, "DELETE"); err.textContent = "Saved lookups cleared."; } catch (x) { err.textContent = x.message; } } }, "Clear saved lookups"),
     el("button", { type: "button", class: "btn", onclick: () => d.close() }, "Cancel"), el("button", { class: "solid" }, "Save settings"))));

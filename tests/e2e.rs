@@ -97,9 +97,48 @@ async fn claude(h: HeaderMap, Json(b): Json<Value>) -> Response {
     Json(json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": Value::Object(out).to_string()}]})).into_response()
 }
 
-fn mock(base: String, pdf: Vec<u8>) -> Router {
-    let (b1, b2) = (base.clone(), base);
+/// A Zotero web library: user 123, key "zkey".
+fn zotero(base: String) -> Router {
+    let ok = |h: &HeaderMap| h.get("zotero-api-key").is_some_and(|k| k == "zkey");
+    let item = |key: &str, data: Value| json!({"key": key, "data": data});
     Router::new()
+        .route("/users/123/collections", get(move |h: HeaderMap| async move {
+            if !ok(&h) { return StatusCode::FORBIDDEN.into_response() }
+            Json(json!([{"key": "COLL0001", "data": {"name": "Tracing", "parentCollection": false}, "meta": {"numItems": 4}},
+                        {"key": "COLL0002", "data": {"name": "Old", "parentCollection": "COLL0001"}, "meta": {"numItems": 0}}])).into_response()
+        }))
+        .route("/users/123/collections/COLL0001/items/top", get(move |h: HeaderMap| async move {
+            if !ok(&h) { return StatusCode::FORBIDDEN.into_response() }
+            Json(json!([item("ITEM0001", json!({"itemType": "conferencePaper", "title": TITLE, "DOI": "10.1145/1542476.1542528"})),
+                        item("ATT00002", json!({"itemType": "attachment", "title": "notes.pdf", "contentType": "application/pdf", "linkMode": "imported_file"})),
+                        item("NOTE0003", json!({"itemType": "note", "note": "hi"})),
+                        item("ITEM0004", json!({"itemType": "book", "title": "Unfindable book", "extra": "DOI: 10.9999/nothing"}))])).into_response()
+        }))
+        .route("/users/123/groups", get(move |h: HeaderMap| async move {
+            if !ok(&h) { return StatusCode::FORBIDDEN.into_response() }
+            Json(json!([{"id": 555, "data": {"id": 555, "name": "Compiler Lab"}}])).into_response()
+        }))
+        .route("/groups/555/collections", get(|| async { Json(json!([{"key": "GCOL0001", "data": {"name": "Shared", "parentCollection": false}, "meta": {"numItems": 1}}])) }))
+        // The same item key as in the user's own library, on purpose.
+        .route("/groups/555/collections/GCOL0001/items/top", get(move || async move { Json(json!([item("ITEM0001", json!({"itemType": "journalArticle", "title": "Tracing the meta-level: a tracing JIT compiler", "DOI": "10.5555/301"}))])) }))
+        .route("/users/123/items/{k}/children", get(|Path(k): Path<String>| async move {
+            Json(if k == "ITEM0001" { json!([{"key": "FILE0001", "data": {"itemType": "attachment", "contentType": "application/pdf", "linkMode": "imported_file", "filename": "t.pdf"}}]) } else { json!([]) })
+        }))
+        .route("/users/123/items/{k}/file", get(move |Path(k): Path<String>, h: HeaderMap| async move {
+            if !ok(&h) { return StatusCode::FORBIDDEN.into_response() }
+            match k.as_str() {
+                // Like Zotero's file storage: a redirect to another address.
+                "FILE0001" => (StatusCode::FOUND, [("location", format!("{base}/files/paper.pdf"))]).into_response(),
+                "ATT00002" => ([("content-type", "application/pdf")], make_pdf(&[&["My own reading notes on compilers and other topics", "These are notes I wrote myself and saved as a PDF file in Zotero for later."]])).into_response(),
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        }))
+}
+
+fn mock(base: String, pdf: Vec<u8>) -> Router {
+    let (b1, b2) = (base.clone(), base.clone());
+    Router::new()
+        .merge(zotero(base))
         .route("/works", get(move |q| works(q, b1)))
         .route("/works/{*id}", get(move |Path(id): Path<String>| async move {
             if id == "10.1145/1542476.1542528" { return Json(json!({"message": {"assertion": [{"name": "received", "value": "14 November 2008"}], "published-online": {"date-parts": [[2009, 6, 15]]}}})).into_response() }
@@ -160,8 +199,8 @@ async fn start(port: u16) -> (String, tempfile::TempDir, Running, String) {
     let dir = tempfile::tempdir().unwrap();
     let mut c = Command::new(env!("CARGO_BIN_EXE_paperdesk"));
     c.args(["--no-open", "--port", &port.to_string(), "--data-dir"]).arg(dir.path()).stdout(Stdio::null()).env("PAPERDESK_ALLOW_LOCAL", "1").env("NO_PROXY", "127.0.0.1");
-    for k in ["OPENALEX", "S2", "ARXIV_API", "ARXIV_WEB", "CROSSREF", "GOOGLE_NEWS", "HN", "GITHUB", "ANTHROPIC"] { c.env(format!("PAPERDESK_{k}_URL"), &up); }
-    for k in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENALEX_API_KEY", "S2_API_KEY"] { c.env_remove(k); }
+    for k in ["OPENALEX", "S2", "ARXIV_API", "ARXIV_WEB", "CROSSREF", "GOOGLE_NEWS", "HN", "GITHUB", "ANTHROPIC", "ZOTERO"] { c.env(format!("PAPERDESK_{k}_URL"), &up); }
+    for k in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENALEX_API_KEY", "S2_API_KEY", "ZOTERO_API_KEY"] { c.env_remove(k); }
     let run = Running(c.spawn().unwrap());
     let base = format!("http://127.0.0.1:{port}/api");
     for _ in 0..100 { if client().get(format!("{base}/library")).send().await.is_ok() { return (base, dir, run, up) } tokio::time::sleep(Duration::from_millis(50)).await }
@@ -267,6 +306,59 @@ async fn ai_answers_are_checked_against_the_pdf() {
     let (st, e) = p(format!("{u}/chat"), json!({"input": "Again?"})).await;
     assert_eq!(st, 400);
     assert!(e["error"].as_str().unwrap().contains("did not accept your key"));
+}
+
+#[tokio::test]
+async fn brings_in_a_zotero_collection() {
+    let (b, _d, _r, _) = start(7494).await;
+    let (st, _) = p(format!("{b}/zotero/sync"), json!({})).await;
+    assert_eq!(st, 400, "nothing is linked yet");
+    assert_eq!(p(format!("{b}/settings"), json!({"zotero_mode": "web", "zotero_user": "abc"})).await.0, 400, "user IDs are numbers");
+
+    let (st, s) = p(format!("{b}/settings"), json!({"zotero_mode": "web", "zotero_user": "123", "zotero_key": "zkey"})).await;
+    assert_eq!(st, 200, "{s}");
+    assert_eq!(s["zotero"]["has_key"], true);
+    assert!(!s.to_string().contains("zkey"), "keys never go back to the page");
+    let c = g(format!("{b}/zotero/collections")).await;
+    assert_eq!(c["collections"][1]["name"], "Tracing / Old", "nested collections show their parents");
+    assert_eq!(c["collections"][0]["key"], "COLL0001");
+    assert_eq!(p(format!("{b}/settings"), json!({"zotero_collection": "../../x"})).await.0, 400);
+    let (_, s) = p(format!("{b}/settings"), json!({"zotero_collection": "COLL0001", "zotero_collection_name": "Tracing"})).await;
+    assert_eq!(s["zotero"]["collection_name"], "Tracing");
+
+    let sync = || async { client().post(format!("{b}/zotero/sync")).header("x-paperdesk", "1").send().await.unwrap().text().await.unwrap() };
+    let done = |t: &str| -> Value { serde_json::from_str(t.split("event: done\ndata: ").nth(1).unwrap_or_else(|| panic!("{t}")).lines().next().unwrap()).unwrap() };
+    let t = sync().await;
+    assert!(t.contains("event: item"), "{t}");
+    let d = done(&t);
+    assert_eq!(d["added"], 2, "{d}");
+    assert_eq!(d["total"], 3, "the note is skipped");
+    assert_eq!(d["missing"][0]["title"], "Unfindable book");
+    assert!(d["problem"].is_null());
+
+    let lib = g(format!("{b}/library")).await;
+    let papers = lib["papers"].as_array().unwrap();
+    let main = papers.iter().find(|p| p["work"]["title"] == TITLE).unwrap();
+    assert_eq!(main["has_pdf"], true, "the PDF comes through Zotero's redirect");
+    assert!(papers.iter().any(|p| p["matched"] == false && p["has_pdf"] == true), "a lone PDF in Zotero is added and read");
+
+    let d = done(&sync().await);
+    assert_eq!(d["added"], 0, "a second sync brings in nothing twice");
+    assert_eq!(g(format!("{b}/library")).await["papers"].as_array().unwrap().len(), 2);
+
+    // A group library.
+    assert_eq!(g(format!("{b}/zotero/groups")).await["groups"][0], json!({"id": "555", "name": "Compiler Lab"}));
+    assert_eq!(g(format!("{b}/zotero/collections?group=555")).await["collections"][0]["name"], "Shared");
+    assert_eq!(client().get(format!("{b}/zotero/collections?group=5/../x")).send().await.unwrap().status(), 400);
+    let (_, s) = p(format!("{b}/settings"), json!({"zotero_group": "555", "zotero_group_name": "Compiler Lab", "zotero_collection": "GCOL0001", "zotero_collection_name": "Shared"})).await;
+    assert_eq!(s["zotero"]["group_name"], "Compiler Lab");
+    let d = done(&sync().await);
+    assert_eq!(d["added"], 1, "an item key already seen in another library is still new: {d}");
+    assert_eq!(g(format!("{b}/library")).await["papers"].as_array().unwrap().len(), 3);
+
+    let (_, s) = p(format!("{b}/settings"), json!({"zotero_mode": "local"})).await;
+    assert_eq!(s["zotero"]["collection"], "", "another account forgets the old collection");
+    assert_eq!(s["zotero"]["group"], "");
 }
 
 #[tokio::test]

@@ -28,6 +28,16 @@ pub struct Settings {
     /// Longest paper text sent to the model, in characters. 0 = provider default.
     pub context_chars: usize,
     pub weights: BTreeMap<String, f64>,
+    /// "" (off), "local" (the Zotero app on this computer) or "web" (zotero.org).
+    pub zotero_mode: String,
+    pub zotero_user: String,
+    pub zotero_key: String,
+    /// The linked library: "" for the user's own, or a group ID.
+    pub zotero_group: String,
+    pub zotero_group_name: String,
+    /// The linked collection's key and name.
+    pub zotero_collection: String,
+    pub zotero_collection_name: String,
 }
 
 pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-6";
@@ -69,6 +79,7 @@ impl Settings {
             if s.provider == Provider::None { s.provider = Provider::Anthropic }
         }
         if let Some(v) = env("OPENAI_API_KEY") { s.openai_key = v }
+        if let Some(v) = env("ZOTERO_API_KEY") { s.zotero_key = v }
         if s.provider == Provider::Anthropic && s.model.is_empty() {
             s.model = DEFAULT_CLAUDE_MODEL.into();
         }
@@ -102,6 +113,8 @@ pub struct Endpoints {
     pub hn: String,
     pub github: String,
     pub anthropic: String,
+    pub zotero: String,
+    pub zotero_local: String,
 }
 
 impl Endpoints {
@@ -119,6 +132,9 @@ impl Endpoints {
             hn: get("HN", "https://hn.algolia.com"),
             github: get("GITHUB", "https://api.github.com"),
             anthropic: get("ANTHROPIC", "https://api.anthropic.com"),
+            zotero: get("ZOTERO", "https://api.zotero.org"),
+            // 127.0.0.1, not localhost: Zotero listens on IPv4 only.
+            zotero_local: get("ZOTERO_LOCAL", "http://127.0.0.1:23119/api"),
         }
     }
 }

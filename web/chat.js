@@ -66,7 +66,7 @@ export async function renderChat(box) {
   }
 }
 
-async function* events(body) {
+export async function* events(body) {
   const rd = body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";
   for (;;) {

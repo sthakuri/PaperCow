@@ -3,6 +3,7 @@ pub mod crossref;
 pub mod news;
 pub mod openalex;
 pub mod s2;
+pub mod zotero;
 
 use serde_json::Value;
 
