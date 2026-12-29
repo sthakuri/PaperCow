@@ -5,12 +5,16 @@ import { lineage, bars } from "./charts.js";
 import { renderChat, events } from "./chat.js";
 import { openSettings } from "./settings.js";
 import { searchView, compareView, askView, mapView } from "./across.js";
+import { notesView, loadNotes, offerHighlight, openMark } from "./notes.js";
+import { citeDialog } from "./cite.js";
+import { followButton, followingView, updatesBar } from "./follow.js";
+import { reviewsView, reviewView } from "./review.js";
 
 const $ = (id) => document.getElementById(id);
-export const S = { id: 0, paper: null, bibtex: "", notes: [], tab: "overview", data: {} };
+export const S = { id: 0, paper: null, watch: null, preprint: false, notes: [], tab: "overview", data: {} };
 
 const TABS = [
-  ["paper", "Paper"], ["overview", "Overview"], ["chat", "Chat"], ["method", "Method"], ["score", "Score"], ["checks", "Checks"],
+  ["paper", "Paper"], ["overview", "Overview"], ["notes", "Notes"], ["chat", "Chat"], ["method", "Method"], ["score", "Score"], ["checks", "Checks"],
   ["references", "References"], ["citations", "Cited by"], ["similar", "Similar"], ["people", "People"],
   ["timeline", "Timeline"], ["news", "News"], ["activity", "Current work"],
 ];
@@ -24,7 +28,7 @@ export function say(text, bad = false) {
   if (!text) return fill(s);
   fill(s, text, bad && el("button", { class: "btn", onclick: () => say("") }, "Dismiss"));
 }
-const flash = (t) => { say(t); statusTimer = setTimeout(() => say(""), 3500); };
+export const flash = (t) => { say(t); statusTimer = setTimeout(() => say(""), 3500); };
 
 // ---- opening papers ----
 let opening = 0;
@@ -58,7 +62,7 @@ function choose(list, then) {
 
 function show(r) {
   const same = S.id === r.paper.id;
-  Object.assign(S, { id: r.paper.id, paper: r.paper, bibtex: r.bibtex, notes: r.notes || [], data: {} });
+  Object.assign(S, { id: r.paper.id, paper: r.paper, watch: r.watch, preprint: r.preprint, notes: r.notes || [], data: {} });
   if (!same) S.tab = "overview";
   $("library").hidden = true;
   $("desk").hidden = false;
@@ -66,6 +70,8 @@ function show(r) {
   const want = "#paper=" + S.id;
   if (location.hash !== want) history.pushState(null, "", want);
   $("q").value = "";
+  if (!same) reader.setMarks([]);
+  loadNotes();
   loadPdf();
   go(S.tab);
 }
@@ -79,6 +85,9 @@ async function route() {
   if (k === "search") return across((b) => searchView(b, decodeURIComponent(v)), "Search");
   if (k === "compare" && v) return across((b) => compareView(b, v), "Compare papers");
   if (k === "ask" && v) return across((b) => askView(b, v), "Ask these papers");
+  if (k === "following") return across(followingView, "Following");
+  if (k === "reviews") return across(reviewsView, "Systematic reviews");
+  if (k === "review" && v) return across((b) => reviewView(b, v), "Review");
   if (k === "map") return across(mapView, "Map of your library");
   library();
 }
@@ -133,16 +142,18 @@ async function library() {
     const n = sel.size, ids = [...sel].join(",");
     bar.hidden = !n;
     fill(bar, el("span", {}, `${plural(n, "paper")} chosen`),
-      el("button", { class: "solid", disabled: n < 2, title: n < 2 ? "Choose at least two" : null, onclick: () => { location.hash = "#compare=" + ids; } }, "Compare"),
-      el("button", { class: "btn", onclick: () => { location.hash = "#ask=" + ids; } }, n === 1 ? "Ask this paper" : "Ask these papers"),
+      el("button", { class: "solid", disabled: n < 2 || n > 8, title: n < 2 ? "Choose at least two" : null, onclick: () => { location.hash = "#compare=" + ids; } }, "Compare"),
+      el("button", { class: "btn", disabled: n > 8, onclick: () => { location.hash = "#ask=" + ids; } }, n === 1 ? "Ask this paper" : "Ask these papers"),
       el("button", { class: "text", onclick: () => { sel.clear(); box.querySelectorAll(".shelf input").forEach((c) => { c.checked = false; }); drawBar(); } }, "Clear"),
-      n > 8 && el("span", { class: "nof" }, "Choose at most 8."));
-    for (const b of bar.querySelectorAll("button.solid, button.btn")) if (n > 8) b.disabled = true;
+      el("button", { class: "btn", onclick: () => citeDialog(n === 1 ? "Cite this paper" : `Cite ${n} papers`, "ids=" + ids) }, "Cite"),
+      n > 8 && el("span", { class: "small soft" }, "Compare and Ask take at most 8."));
   };
-  fill(box, el("h1", {}, "Your library"), el("p", { class: "sub soft" }, `${plural(papers.length, "paper")}, newest first`), zoteroBar(),
+  fill(box, el("h1", {}, "Your library"), el("p", { class: "sub soft" }, `${plural(papers.length, "paper")}, newest first`), zoteroBar(), updatesBar(),
     el("div", { class: "row tools" },
       el("form", { class: "row find", role: "search", onsubmit: (e) => { e.preventDefault(); const v = q.value.trim(); if (v) location.hash = "#search=" + encodeURIComponent(v); } }, q, el("button", { class: "btn" }, "Search")),
       el("button", { class: "btn", onclick: () => { location.hash = "#map"; } }, "Map of your library")),
+    el("div", { class: "row links" }, el("a", { href: "#following" }, "Following"), el("a", { href: "#reviews" }, "Systematic reviews"),
+      el("button", { class: "text", onclick: () => citeDialog("Cite your whole library", "") }, "Export citations"), el("a", { href: "/api/notes.md", download: "", onclick: saveNotes }, "Export notes")),
     el("p", { class: "small soft" }, "Tick papers to compare them side by side or ask them a question together."),
     bar,
     el("ul", { class: "shelf" }, papers.map((p) => el("li", {},
@@ -155,10 +166,21 @@ async function library() {
 }
 const names = (a) => a.length > 3 ? `${a[0].name} and ${a.length - 1} others` : a.map((x) => x.name).join(", ");
 
+/** Say so when there is nothing to save, instead of downloading an error. */
+async function saveNotes(e) {
+  if (e.currentTarget.dataset.ok) return void delete e.currentTarget.dataset.ok;
+  e.preventDefault();
+  const a = e.currentTarget, r = await fetch("/api/notes.md").catch(() => null);
+  if (!r?.ok) return say((await r?.json().catch(() => null))?.error || "The notes could not be read", true);
+  a.dataset.ok = 1;
+  a.click();
+}
+
 // ---- Zotero ----
 function zoteroBar() {
   const bar = el("p", { class: "zbar small soft" });
-  api("/settings").then(({ zotero: z }) => {
+  api("/settings").then(({ zotero: z, bib_problem }) => {
+    if (bib_problem) say("Your .bib file is out of date. " + bib_problem, true);
     const pick = el("button", { class: "text", onclick: pickCollection }, z.collection ? "Change" : "Link a Zotero collection");
     if (!z.mode) return fill(bar, el("button", { class: "text", onclick: () => $("settings").click() }, "Connect Zotero"), " to bring in the papers of one of your collections.");
     if (!z.collection) return fill(bar, pick);
@@ -239,7 +261,7 @@ async function zoteroSync() {
 function confirmRemove(p) {
   const d = $("dlg");
   fill(d, el("h2", {}, "Remove this paper?"),
-    el("p", {}, `“${p.work.title}”, its saved PDF, and its chat will be deleted from this computer.`),
+    el("p", {}, `“${p.work.title}”, its saved PDF, notes and chat will be deleted from this computer.`),
     el("form", { method: "dialog", onsubmit: async (e) => {
       e.preventDefault();
       try { await api("/papers/" + p.id, null, "DELETE"); d.close(); library(); } catch (x) { d.close(); say(x.message, true); }
@@ -290,7 +312,7 @@ function fetchOnce(id, key, path) {
 const warnings = (d) => (d.warnings || []).length ? el("div", { class: "warn small" }, d.warnings.map((w) => el("p", {}, w))) : null;
 const list = (items, opt) => el("ul", { class: "works" }, items.map((w) => work(w, { open: () => openPaper(openKey(w)), author: showAuthor, ...opt })));
 
-const VIEWS = { overview, chat: (b) => renderChat(b), method, score, checks, references, citations, similar, people, timeline, news, activity };
+const VIEWS = { overview, notes: notesView, chat: (b) => renderChat(b), method, score, checks, references, citations, similar, people, timeline, news, activity };
 
 function overview(box) {
   const p = S.paper, w = p.work;
@@ -300,8 +322,10 @@ function overview(box) {
     if (!flags.isConnected) return;
     fill(flags, d.notices.map(noticeP), d.refs.length > 0 && el("p", { class: "warn" }, refsFlagged(d.refs.length), " ", el("button", { class: "text", onclick: () => go("checks") }, "See Checks")));
   }).catch(() => {});
+  const newer = el("div");
+  if (S.preprint) fetchOnce(S.id, "published", "published").then((d) => { if (d.work && newer.isConnected) fill(newer, publishedNote(d.work)); }).catch(() => {});
   box.append(...[
-    flags,
+    flags, newer,
     el("h1", {}, w.title || "Untitled"),
     el("div", { class: "names" }, w.authors.map((a) => a.id ? el("button", { class: "text", onclick: () => showAuthor(a.id) }, a.name) : el("span", {}, a.name))),
     el("p", { class: "soft" }, [w.venue, w.date || w.year, w.kind && w.kind.replaceAll("-", " ")].filter(Boolean).join(", ")),
@@ -319,16 +343,39 @@ function overview(box) {
       ["DOI", w.doi && link("https://doi.org/" + w.doi, w.doi)], ["arXiv", w.arxiv && link("https://arxiv.org/abs/" + w.arxiv, w.arxiv)],
     ].filter((r) => r[1]).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
     el("div", { class: "row" },
-      el("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(S.bibtex); flash("BibTeX copied"); } catch { showText("BibTeX", S.bibtex); } } }, "Copy BibTeX"),
+      el("button", { class: "btn", onclick: () => citeDialog("Cite this paper", "ids=" + S.id) }, "Cite"),
+      p.has_pdf && pdfButton("Replace the PDF", "text"),
       link(w.landing, "Publisher’s page"),
       p.matched && el("button", { class: "text", onclick: matchDialog }, "Wrong paper?")),
   ].filter(Boolean));
 }
 
-function showText(title, text) {
-  const d = $("dlg");
-  fill(d, el("h2", {}, title), el("pre", { style: "white-space:pre-wrap" }, text), el("div", { class: "end" }, el("button", { class: "btn", onclick: () => d.close() }, "Close")));
-  d.showModal();
+/** Offered when a preprint in the library has come out somewhere. */
+function publishedNote(w) {
+  const id = S.id;
+  const pick = (use) => async () => {
+    try {
+      const r = await api(`/papers/${id}/published`, { use });
+      if (S.id !== id) return;
+      show(r);
+      if (use) flash("Now using the published version." + (r.paper.has_pdf ? " If its PDF differs, add it with “Replace the PDF”." : ""));
+    } catch (e) { say(e.message, true); }
+  };
+  return el("div", { class: "warn" }, el("p", {}, "This preprint has been published in ", el("strong", {}, w.venue), w.year && ` (${w.year})`, ". ", w.doi && el("a", { href: "https://doi.org/" + w.doi, target: "_blank", rel: "noopener noreferrer" }, "Published version")),
+    el("p", { class: "small soft" }, "Switching changes the details and the citation. Your PDF, notes, chat and BibTeX key stay."),
+    el("div", { class: "row" }, el("button", { class: "solid", onclick: pick(true) }, "Use the published version"), el("button", { class: "btn", onclick: pick(false) }, "Keep the preprint")));
+}
+
+/** A button that adds a PDF file to the open paper. */
+function pdfButton(label, cls) {
+  const id = S.id;
+  const pick = el("input", { type: "file", accept: "application/pdf,.pdf", hidden: true, onchange: async () => {
+    if (!pick.files[0]) return;
+    const f = new FormData();
+    f.append("file", pick.files[0]);
+    try { say("Reading the PDF…"); const r = await api(`/papers/${id}/pdf`, f); say(""); if (S.id === id) show(r); } catch (e) { say(e.message, true); }
+  } });
+  return [el("button", { class: cls, onclick: () => pick.click() }, label), pick];
 }
 
 function matchDialog() {
@@ -474,7 +521,7 @@ function citations(box) {
   const out = el("div"), info = el("p", { class: "soft" });
   const sel = el("select", { "aria-label": "Sort", onchange: () => { sort = sel.value; page = 1; items = []; fill(out); next(); } }, Object.entries(sorts).map(([v, t]) => el("option", { value: v }, t)));
   const how = el("section", { class: "how" });
-  box.append(el("h2", {}, "Papers that cite it"), how, el("div", { class: "row" }, info, sel), out, more);
+  box.append(el("h2", {}, "Papers that cite it"), how, el("div", { class: "row" }, info, sel, S.paper.work.id && followButton("paper", S.paper.work.id, S.paper.work.title, S.watch, "Follow new ones")), out, more);
   if (S.paper.matched) stanceView(how);
   more.hidden = true;
   let turn = 0;
@@ -655,7 +702,7 @@ export async function showAuthor(id) {
         [["publication_date:desc", "Newest"], ["cited_by_count:desc", "Most cited"]].map(([v, t]) => el("option", { value: v, selected: v === sort }, t)));
       fill(box, back, el("h1", {}, a.name), el("p", {}, a.institutions.map((i) => i.name).join(", ")),
         el("p", { class: "soft" }, [plural(a.works, "paper"), plural(a.cited_by, "citation"), a.h_index != null && `h-index ${a.h_index}`].filter(Boolean).join(", ")),
-        el("div", { class: "row" }, safeUrl(a.orcid) && el("a", { href: a.orcid, target: "_blank", rel: "noopener noreferrer" }, "ORCID profile"),
+        el("div", { class: "row" }, followButton("author", a.id, a.name, d.watch), safeUrl(a.orcid) && el("a", { href: a.orcid, target: "_blank", rel: "noopener noreferrer" }, "ORCID profile"),
           el("a", { href: "https://scholar.google.com/scholar?q=" + encodeURIComponent(`author:"${a.name}"`), target: "_blank", rel: "noopener noreferrer" }, "Search Google Scholar"),
           el("a", { href: "https://openalex.org/" + a.id, target: "_blank", rel: "noopener noreferrer" }, "OpenAlex profile")),
         a.topics.length > 0 && el("p", {}, "Works on " + a.topics.join("; ")),
@@ -703,7 +750,8 @@ function news(box) {
 }
 
 function activity(box) {
-  box.append(el("h2", {}, "Current work on this topic"), topicForm("", "activity"));
+  box.append(el("h2", {}, "Current work on this topic"), topicForm("", "activity"),
+    S.paper.topic_query && el("div", { class: "row" }, followButton("topic", S.paper.topic_query, S.paper.topic_query, null, "Follow this topic")) || "");
   load(box, "activity", topicPath("activity"), (d) => box.append(...[warnings(d),
     bars(d.by_year.filter((y) => y.year > new Date().getFullYear() - 16 && y.year <= new Date().getFullYear()).map((y) => ({ ...y, part: y.year === new Date().getFullYear() })), "Papers per year on this topic"),
     el("section", { class: "sec" }, el("h3", {}, "Recent papers"), d.papers.length ? list(d.papers) : el("p", { class: "soft" }, "None in the last 18 months.")),
@@ -713,7 +761,7 @@ function activity(box) {
 }
 
 // ---- PDF ----
-const reader = await createReader(pdfjs, $, { cite: citePop, text: sendText });
+const reader = await createReader(pdfjs, $, { cite: citePop, text: sendText, select: offerHighlight, mark: openMark });
 
 async function sendText(pages) {
   // The built-in extractor found nothing; use the text the browser can see.
@@ -729,14 +777,8 @@ async function loadPdf() {
   no.hidden = p.has_pdf;
   if (!p.has_pdf) {
     reader.close();
-    const pick = el("input", { type: "file", accept: "application/pdf,.pdf", hidden: true, onchange: async () => {
-      if (!pick.files[0]) return;
-      const f = new FormData();
-      f.append("file", pick.files[0]);
-      try { say("Reading the PDF…"); await reload(api(`/papers/${p.id}/pdf`, f)); say(""); } catch (e) { say(e.message, true); }
-    } });
     return fill(no, el("h2", {}, "No PDF yet"), el("p", {}, S.notes[0] || "Citations, people and news work without it. Reading, chat and method need the file."),
-      el("div", { class: "row" }, el("button", { class: "solid", onclick: () => pick.click() }, "Add the PDF"), pick,
+      el("div", { class: "row" }, pdfButton("Add the PDF", "solid"),
         el("button", { class: "btn", onclick: async () => { say("Looking for a free copy…"); try { await reload(api(`/papers/${p.id}/fetch-pdf`, {})); say(""); } catch (e) { say(e.message, true); } } }, "Try to download it"),
         safeUrl(p.work.landing) && el("a", { href: p.work.landing, target: "_blank", rel: "noopener noreferrer" }, "Publisher’s page")));
   }
@@ -746,15 +788,26 @@ async function loadPdf() {
 }
 
 // ---- reference pop-up ----
-function hidePop() { $("pop").hidden = true; }
+export function hidePop() { $("pop").hidden = true; }
+export const markPages = (notes) => reader.setMarks(notes);
+/** A small panel next to a point on the screen. */
+export function popAt(x, y, label, cls, ...kids) {
+  const pop = $("pop");
+  pop.className = cls;
+  pop.setAttribute("aria-label", label);
+  fill(pop, ...kids);
+  placePop(x, y);
+}
+function placePop(x, y) {
+  const pop = $("pop");
+  pop.hidden = false;
+  pop.style.left = Math.max(8, Math.min(x, innerWidth - pop.offsetWidth - 8)) + "px";
+  pop.style.top = (y + pop.offsetHeight + 16 > innerHeight ? Math.max(8, y - pop.offsetHeight - 14) : y + 14) + "px";
+}
 /** `find` is a reference number, or a function that picks one from the list. Resolves false when there is no match. */
 async function citePop(find, x, y, jump) {
   const pop = $("pop"), id = S.id;
-  const place = () => {
-    pop.hidden = false;
-    pop.style.left = Math.max(8, Math.min(x, innerWidth - pop.offsetWidth - 8)) + "px";
-    pop.style.top = (y + pop.offsetHeight + 16 > innerHeight ? Math.max(8, y - pop.offsetHeight - 14) : y + 14) + "px";
-  };
+  const place = () => { pop.className = ""; pop.setAttribute("aria-label", "Reference"); placePop(x, y); };
   if (typeof find === "number") { fill(pop, el("span", { class: "soft" }, "Loading reference…")); place(); }
   let d;
   try { d = await fetchOnce(id, "references", "references"); } catch (e) { fill(pop, e.message); place(); return true; }

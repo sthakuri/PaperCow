@@ -1,0 +1,97 @@
+// Highlights and notes: the pop-ups over the PDF and the Notes panel.
+import { S, say, go, popAt, hidePop, markPages } from "./app.js";
+import { api, el, fill, pageChip } from "./ui.js";
+import { citeDialog } from "./cite.js";
+
+const COLORS = { yellow: "Yellow", green: "Green", blue: "Blue", pink: "Pink" };
+let lastColor = "yellow";
+
+/** Every change comes back with the full list, which redraws the marks in the PDF and the panel. */
+function took(id, d) {
+  if (S.id !== id) return;
+  S.data.notes = d;
+  markPages(d.notes);
+  if (S.tab === "notes") go("notes");
+}
+const change = async (path, body, method) => {
+  const id = S.id;
+  try { const d = await api(`/papers/${id}/notes${path}`, body, method); took(id, d); return d; } catch (e) { say(e.message, true); return null; }
+};
+
+export async function loadNotes() {
+  const id = S.id;
+  try { const d = await api(`/papers/${id}/notes`); if (S.id === id) { S.data.notes = d; markPages(d.notes); } } catch (e) { say(e.message, true); }
+}
+
+const swatches = (current, pick) => el("span", { class: "swatches", role: "group", "aria-label": "Highlight color" }, Object.entries(COLORS).map(([c, name]) =>
+  el("button", { type: "button", class: "swatch hl-" + c, title: name, "aria-label": name, "aria-pressed": String(c === current), onpointerdown: (e) => e.preventDefault(), onclick: () => pick(c) })));
+
+/** Text was selected in the PDF. `parts` has one entry per page it touches. */
+export function offerHighlight(parts, x, y) {
+  const save = async (color) => {
+    lastColor = color;
+    getSelection().removeAllRanges();
+    hidePop();
+    let first = null;
+    for (const p of parts) {
+      const d = await change("", { ...p, color });
+      if (!d) return null;
+      first ??= d.notes.find((n) => n.id === d.id);
+    }
+    return first;
+  };
+  const copy = async () => { try { await navigator.clipboard.writeText(parts.map((p) => p.quote).join(" ")); hidePop(); } catch { say("Copying was blocked", true); } };
+  popAt(x, y, "Highlight", "slim", swatches(null, save),
+    el("button", { class: "btn", onpointerdown: (e) => e.preventDefault(), onclick: async () => { const n = await save(lastColor); if (n) openMark(n, x, y); } }, "Add a note"),
+    el("button", { class: "btn", onpointerdown: (e) => e.preventDefault(), onclick: copy }, "Copy"));
+}
+
+/** A highlight was clicked. */
+export function openMark(n, x, y) {
+  const t = el("textarea", { rows: 4, value: n.note, placeholder: "Your note", "aria-label": "Your note" });
+  popAt(x, y, "Highlight", "", swatches(n.color, async (color) => { lastColor = color; hidePop(); await change("/" + n.id, { color, note: t.value }); }), t,
+    el("div", { class: "row" }, el("button", { class: "solid", onclick: async () => { hidePop(); await change("/" + n.id, { note: t.value }); } }, "Save"),
+      removeButton(n)));
+  t.focus({ preventScroll: true });
+}
+
+/** The first press asks, the second deletes. */
+function removeButton(n) {
+  const b = el("button", { type: "button", class: "btn", onclick: async () => {
+    if (n.note && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Delete the note too?"; return; }
+    hidePop();
+    await change("/" + n.id, null, "DELETE");
+  } }, "Delete");
+  return b;
+}
+
+export function notesView(box) {
+  const id = S.id, d = S.data.notes;
+  if (!d) {
+    box.append(el("h2", {}, "Notes"), el("p", { class: "soft", role: "status" }, "Loading…"));
+    loadNotes().then(() => { if (S.id === id && S.tab === "notes" && S.data.notes) go("notes"); });
+    return;
+  }
+  const t = el("textarea", { rows: 3, placeholder: "A note about the whole paper", "aria-label": "A note about the whole paper" });
+  const add = el("form", { class: "stack", onsubmit: async (e) => { e.preventDefault(); if (t.value.trim()) await change("", { note: t.value }); } }, t, el("div", { class: "row" }, el("button", { class: "btn" }, "Add note")));
+  const list = d.notes;
+  box.append(el("h2", {}, "Notes"),
+    el("p", { class: "small soft" }, "Select text in the PDF to highlight it or attach a note. Everything is saved on this computer."),
+    list.length > 0 && el("div", { class: "row" }, el("a", { class: "btn", href: `/api/papers/${id}/notes.md`, download: "" }, "Save as Markdown"),
+      el("button", { class: "text", onclick: () => citeDialog("Cite this paper", "ids=" + id) }, "Cite this paper")) || "", add,
+    list.length ? el("ul", { class: "notes" }, list.map(row)) : el("p", { class: "soft" }, "No highlights or notes yet."));
+}
+
+function row(n) {
+  const li = el("li", { class: n.quote ? "hl-" + n.color : "" });
+  const show = () => fill(li, n.quote && el("blockquote", {}, n.quote), n.note && el("p", { class: "noteText" }, n.note),
+    el("div", { class: "row small" }, n.page > 0 && pageChip(n.page, n.quote), el("button", { class: "text", onclick: edit }, n.note ? "Edit" : "Add a note"), removeButton(n)));
+  const edit = () => {
+    const t = el("textarea", { rows: 4, value: n.note, "aria-label": "Your note" });
+    fill(li, n.quote && el("blockquote", {}, n.quote), t, el("div", { class: "row" }, n.quote && swatches(n.color, (color) => change("/" + n.id, { color, note: t.value })),
+      el("button", { class: "solid", onclick: () => change("/" + n.id, { note: t.value }) }, "Save"), el("button", { class: "btn", onclick: show }, "Cancel")));
+    t.focus();
+  };
+  show();
+  return li;
+}

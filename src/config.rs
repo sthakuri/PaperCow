@@ -38,6 +38,10 @@ pub struct Settings {
     /// The linked collection's key and name.
     pub zotero_collection: String,
     pub zotero_collection_name: String,
+    /// A .bib file kept up to date with the library. "" = off.
+    pub bib_file: String,
+    /// Don't look for new papers and published versions by itself.
+    pub no_auto_check: bool,
 }
 
 pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-6";

@@ -1,6 +1,6 @@
 //! Opening papers: from an identifier, a link, a title or an uploaded file.
 
-use crate::{App, db, http, ids::{self, Ident}, model::{Work, squash}, pdf, sources::{arxiv, openalex, plain, s2, zotero}};
+use crate::{App, db, http, ids::{self, Ident}, model::{Work, squash}, notes, pdf, sources::{arxiv, openalex, plain, s2, zotero}};
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -219,7 +219,9 @@ pub async fn attach(app: &App, id: i64, bytes: Vec<u8>) -> Result<()> {
     if !pdf::is_pdf(&bytes) { bail!("That file is not a PDF") }
     std::fs::write(app.pdf_path(id), &bytes)?;
     let pages = pdf::extract(bytes).await.unwrap_or_default();
-    db::set_text(&mut app.db(), id, &pages)
+    let mut c = app.db();
+    db::set_text(&mut c, id, &pages)?;
+    notes::relocate(&c, id, &pages)
 }
 
 pub async fn upload(app: &App, bytes: Vec<u8>, filename: &str) -> Result<(i64, Vec<String>)> {

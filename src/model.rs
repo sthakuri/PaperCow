@@ -33,6 +33,10 @@ pub struct Work {
     pub venue: String,
     pub venue_type: String,
     pub venue_core: bool,
+    pub volume: String,
+    pub issue: String,
+    /// "12" or "12-34".
+    pub pages: String,
     pub authors: Vec<Author>,
     pub cited_by: Option<u64>,
     pub is_oa: Option<bool>,
@@ -95,27 +99,11 @@ impl Work {
             }
     }
 
-    pub fn bibtex(&self) -> String {
-        let clean = |s: &str| s.replace(['{', '}'], "").replace('&', "\\&").replace('%', "\\%");
-        let last = self.authors.first().and_then(|a| a.name.split_whitespace().last()).unwrap_or("anon");
-        let word = self.title.split_whitespace().map(squash).find(|w| w.len() > 3).unwrap_or_default();
-        let year = self.year.map(|y| y.to_string()).unwrap_or_default();
-        let preprint = self.venue_type == "repository" || (self.venue.is_empty() && !self.arxiv.is_empty());
-        let conf = self.venue_type == "conference" || self.kind.contains("proceedings");
-        let (kind, vkey) = if preprint { ("misc", "howpublished") }
-            else if conf { ("inproceedings", "booktitle") } else { ("article", "journal") };
-        let mut o = format!("@{kind}{{{}{year}{word},\n", squash(last));
-        let mut f = |k: &str, v: String| if !v.is_empty() { o += &format!("  {k} = {{{v}}},\n") };
-        f("title", format!("{{{}}}", clean(&self.title)));
-        f("author", self.authors.iter().map(|a| clean(&a.name)).collect::<Vec<_>>().join(" and "));
-        f(vkey, clean(&self.venue));
-        f("year", year.clone());
-        f("doi", self.doi.clone());
-        if !self.arxiv.is_empty() {
-            f("eprint", self.arxiv.clone());
-            f("archivePrefix", "arXiv".into());
-        }
-        o + "}\n"
+    /// A preprint with no published venue on record.
+    pub fn is_preprint(&self) -> bool {
+        let v = self.venue.to_lowercase();
+        let repo = self.venue_type == "repository" || ["arxiv", "biorxiv", "medrxiv", "ssrn"].iter().any(|r| v.starts_with(r));
+        repo || (v.is_empty() && (self.kind == "preprint" || !self.arxiv.is_empty()))
     }
 }
 

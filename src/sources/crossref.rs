@@ -77,6 +77,17 @@ pub async fn notices_of(app: &App, doi: &str) -> Result<Vec<Notice>> {
     Ok(record(app, doi).await?.map(|v| notices(&v["message"])).unwrap_or_default())
 }
 
+/// The DOI of the published version, when a preprint server has registered one.
+pub async fn published_as(app: &App, doi: &str) -> Result<Option<String>> {
+    if !askable(doi) { return Ok(None) }
+    Ok(record(app, doi).await?.and_then(|v| preprint_of(&v["message"])))
+}
+
+fn preprint_of(m: &Value) -> Option<String> {
+    m.pointer("/relation/is-preprint-of")?.as_array()?.iter()
+        .find(|r| s(r, "/id-type") == "doi").map(|r| crate::ids::clean_doi(&s(r, "/id"))).filter(|d| !d.is_empty())
+}
+
 /// Notices for many papers at once, by lower-case DOI. Papers without any are left out.
 pub async fn notices_many(app: &App, dois: &[String]) -> Result<HashMap<String, Vec<Notice>>> {
     let mut want: Vec<String> = dois.iter().filter(|d| askable(d)).map(|d| d.to_lowercase()).collect();
@@ -156,6 +167,12 @@ mod tests {
             "published-online":{"date-parts":[[2021,10,15]]},"published-print":{"date-parts":[[2021,10]]}});
         assert_eq!(events(&m), [("2021-03-05","Received by the journal"),("2021-10-15","Published online"),("2021-10","Published in print")]
             .map(|(a,b)|(a.to_string(),b.to_string())));
+    }
+    #[test]
+    fn reads_the_published_version() {
+        let m = serde_json::json!({"relation": {"is-preprint-of": [{"id-type": "doi", "id": "10.1038/S1-X", "asserted-by": "subject"}]}});
+        assert_eq!(preprint_of(&m).as_deref(), Some("10.1038/s1-x"));
+        assert_eq!(preprint_of(&serde_json::json!({"relation": {}})), None);
     }
     #[test]
     fn reads_notices_and_drops_repeats() {

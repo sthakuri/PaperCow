@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use urlencoding::encode;
 
-const LIST: &str = "id,doi,title,publication_year,publication_date,type,cited_by_count,authorships,primary_location,best_oa_location,open_access,referenced_works,is_retracted";
+const LIST: &str = "id,doi,title,publication_year,publication_date,type,cited_by_count,authorships,primary_location,best_oa_location,open_access,referenced_works,is_retracted,biblio";
 
 pub fn short(id: &str) -> String {
     id.rsplit('/').next().unwrap_or("").to_string()
@@ -54,6 +54,12 @@ pub fn work(v: &Value) -> Work {
         venue: s(venue, "/source/display_name"),
         venue_type: s(venue, "/source/type"),
         venue_core: venue.pointer("/source/is_core").and_then(Value::as_bool).unwrap_or(false),
+        volume: s(v, "/biblio/volume"),
+        issue: s(v, "/biblio/issue"),
+        pages: match (s(v, "/biblio/first_page"), s(v, "/biblio/last_page")) {
+            (a, b) if a.is_empty() || b.is_empty() || a == b => a,
+            (a, b) => format!("{a}-{b}"),
+        },
         authors: v["authorships"].as_array().into_iter().flatten().map(|a| Author {
             id: short(&s(a, "/author/id")),
             name: s(a, "/author/display_name"),
@@ -190,6 +196,13 @@ pub async fn recent(app: &App, q: &str, from: &str) -> Result<Vec<Work>> {
     let mut w = list(get(app, &format!("/works?search={}&filter=from_publication_date:{from}&per_page=25&select={LIST}", encode(q)), DAY).await?);
     w.sort_by(|a, b| b.date.cmp(&a.date));
     Ok(w)
+}
+
+/// The newest papers matching a filter, asked afresh each time. Also returns how many match in all.
+pub async fn newest(app: &App, filter: &str, from: &str) -> Result<(u64, Vec<Work>)> {
+    let v = get(app, &format!("/works?filter={filter},from_publication_date:{from}&sort=publication_date:desc&per_page=100&select={LIST}"), 0).await?;
+    let total = v.as_ref().and_then(|v| v.pointer("/meta/count")).and_then(Value::as_u64).unwrap_or(0);
+    Ok((total, list(v)))
 }
 
 pub async fn volume(app: &App, q: &str) -> Result<Vec<YearCount>> {

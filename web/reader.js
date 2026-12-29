@@ -89,6 +89,123 @@ export async function createReader(pdfjs, $, on) {
     find(q);
   }
 
+  // ---- highlights ----
+  let marks = [];
+  const HL = ".hlLayer";
+
+  /** Letters and digits of a page's text layer in reading order, each with where it is. */
+  function letters(layer) {
+    const at = [];
+    let hay = "";
+    const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walk.nextNode());) {
+      let i = 0;
+      for (const c of n.data) {
+        for (const x of norm(c)) { hay += x; for (let k = 0; k < x.length; k++) at.push([n, i, i + c.length]); }
+        i += c.length;
+      }
+    }
+    return { hay, at };
+  }
+  const squash = (s) => Array.from(s, (c) => norm(c)).join("");
+
+  function drawMarks(page, number) {
+    page.querySelector(HL)?.remove();
+    const layer = page.querySelector(".textLayer"), mine = marks.filter((m) => m.page === number && m.quote);
+    if (!layer || !mine.length) return;
+    const over = el("div", { class: "hlLayer" }), box = page.getBoundingClientRect(), { hay, at } = letters(layer), range = document.createRange();
+    for (const m of mine) {
+      const q = squash(m.quote);
+      if (!q) continue;
+      let i = hay.indexOf(q);
+      const first = i;
+      for (let k = 0; k < m.nth && i >= 0; k++) i = hay.indexOf(q, i + 1);
+      if (i < 0) i = first;
+      if (i < 0) continue;
+      // One box per piece of text, so nothing between columns is painted.
+      for (let a = i, end = i + q.length; a < end;) {
+        let b = a;
+        while (b + 1 < end && at[b + 1][0] === at[a][0]) b++;
+        range.setStart(at[a][0], at[a][1]);
+        range.setEnd(at[b][0], at[b][2]);
+        for (const r of range.getClientRects()) {
+          if (!r.width) continue;
+          const pc = (v, t) => (100 * v) / t + "%";
+          over.append(el("i", { class: "hl-" + m.color, "data-id": m.id, style: `left:${pc(r.left - box.left, box.width)};top:${pc(r.top - box.top, box.height)};width:${pc(r.width, box.width)};height:${pc(r.height, box.height)}` }));
+        }
+        a = b + 1;
+      }
+    }
+    layer.before(over);
+  }
+  bus.on("textlayerrendered", ({ source, pageNumber }) => drawMarks(source.div, pageNumber));
+
+  function setMarks(list) {
+    marks = list;
+    for (const p of $("viewer").querySelectorAll(".page")) drawMarks(p, +p.dataset.pageNumber);
+  }
+
+  /** What is selected in the PDF: one piece per page, as {page, quote, nth}. */
+  function selected() {
+    const s = getSelection();
+    if (!s.rangeCount || s.isCollapsed) return [];
+    const range = s.getRangeAt(0), out = [];
+    for (const page of $("viewer").querySelectorAll(".page")) {
+      const layer = page.querySelector(".textLayer");
+      if (!layer || !range.intersectsNode(layer)) continue;
+      let quote = "", from = null;
+      const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+      for (let n; (n = walk.nextNode());) {
+        if (!range.intersectsNode(n)) continue;
+        // A line ends here. A word split over two lines is put back together.
+        if (n.nodeName === "BR") { quote = /\p{L}-$/u.test(quote) ? quote.slice(0, -1) : quote + " "; continue; }
+        if (n.nodeType !== Node.TEXT_NODE) continue;
+        const a = n === range.startContainer ? range.startOffset : 0, b = n === range.endContainer ? range.endOffset : n.data.length;
+        if (a >= b) continue;
+        from ??= [n, a];
+        quote += n.data.slice(a, b);
+      }
+      quote = quote.replace(/\s+/g, " ").trim();
+      const q = squash(quote);
+      if (!q) continue;
+      const { hay, at } = letters(layer);
+      let start = at.findIndex(([n, i]) => n === from[0] && i >= from[1]);
+      if (start < 0) start = at.findIndex(([n]) => from[0].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING);
+      let nth = 0;
+      for (let i = hay.indexOf(q); i >= 0 && i < start; i = hay.indexOf(q, i + 1)) nth++;
+      out.push({ page: +page.dataset.pageNumber, quote, nth });
+    }
+    return out;
+  }
+  let down = false, soon;
+  const offer = () => {
+    clearTimeout(soon);
+    soon = setTimeout(() => {
+      if (down || !doc) return;
+      const s = getSelection();
+      if (!s.rangeCount || s.isCollapsed || !box.contains(s.anchorNode)) return;
+      const parts = selected();
+      if (!parts.length) return;
+      const rects = s.getRangeAt(0).getClientRects(), r = rects[rects.length - 1];
+      on.select(parts, r.left, r.bottom);
+    }, 200);
+  };
+  box.addEventListener("pointerdown", () => { down = true; });
+  addEventListener("pointerup", () => { if (down) { down = false; offer(); } });
+  addEventListener("pointercancel", () => { down = false; });
+  box.addEventListener("keyup", (e) => { if (e.shiftKey || e.key === "Shift") offer(); });
+  // The marks lie under the text so it can still be selected; find the one under a click.
+  box.addEventListener("click", (e) => {
+    if (!getSelection().isCollapsed || e.target.closest("a, button")) return;
+    for (const i of e.target.closest(".page")?.querySelectorAll(HL + " i") || []) {
+      const r = i.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+        const m = marks.find((x) => x.id === +i.dataset.id);
+        if (m) return on.mark(m, e.clientX, r.bottom);
+      }
+    }
+  });
+
   // ---- citations in the text ----
   bus.on("textlayerrendered", ({ source, pageNumber }) => {
     if (linked || !cites.max) return;
@@ -171,5 +288,5 @@ export async function createReader(pdfjs, $, on) {
   let sizing;
   new ResizeObserver(() => { clearTimeout(sizing); sizing = setTimeout(() => { if (doc && viewer.pagesCount && viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width"; }, 120); }).observe(box);
 
-  return { open, close, jump };
+  return { open, close, jump, setMarks };
 }

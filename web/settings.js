@@ -33,10 +33,12 @@ export async function openSettings(d, done) {
   };
   provider.onchange = () => { model.value = ""; sync(); };
   sync();
+  const bib = el("input", { value: s.bib_file, autocomplete: "off", spellcheck: "false", placeholder: s.data_dir.includes("\\") ? "C:\\Users\\me\\thesis\\library.bib" : "/home/me/thesis/library.bib" });
+  const auto = el("input", { type: "checkbox", checked: s.auto_check });
   const err = el("p", { class: "nof", role: "alert" });
   fill(d, el("h2", {}, "Settings"), el("form", { onsubmit: async (e) => {
     e.preventDefault();
-    const body = { provider: provider.value, model: model.value, openai_base: base.value, context_chars: +limit.value || 0, zotero_mode: zmode.value, zotero_user: zuser.value };
+    const body = { provider: provider.value, model: model.value, openai_base: base.value, context_chars: +limit.value || 0, zotero_mode: zmode.value, zotero_user: zuser.value, bib_file: bib.value, auto_check: auto.checked };
     for (const [k, i] of Object.entries(f)) if (i.value) body[k] = i.value; // untouched keys stay as they are
     try { await api("/settings", body); d.close(); done(); } catch (x) { err.textContent = x.message; }
   } },
@@ -47,6 +49,9 @@ export async function openSettings(d, done) {
     row("Semantic Scholar key", f.s2_key, s.s2_key_refused && el("strong", { class: "nof" }, "Semantic Scholar didn’t accept this key, so requests go without it. Paste a new key, or type a space to remove it. "), "Optional. Makes similar papers and citation quotes load more reliably. ", link("https://www.semanticscholar.org/product/api", "Request one"), ".")),
   el("fieldset", {}, el("legend", {}, "Zotero"), row("Connect to", zmode), zlocal, zuserRow, zkeyRow,
     el("p", { class: "small soft" }, "Then choose a collection in your library to bring its papers in.")),
+  el("fieldset", {}, el("legend", {}, "Citations and new papers"),
+    row("Keep this .bib file up to date", bib, s.bib_problem && el("strong", { class: "nof" }, s.bib_problem + " "), "The full path of a BibTeX file for LaTeX. PaperCow writes your whole library to it after every change. Leave empty to turn this off."),
+    el("label", { class: "check" }, auto, "Look for new papers from what I follow, and for published versions of preprints, when PaperCow starts and twice a day")),
   el("p", { class: "small soft" }, `Everything is stored in ${s.data_dir} on this computer.`), err,
   el("div", { class: "end" }, el("button", { type: "button", class: "btn", onclick: async () => { try { await api("/cache", null, "DELETE"); err.textContent = "Saved lookups cleared."; } catch (x) { err.textContent = x.message; } } }, "Clear saved lookups"),
     el("button", { type: "button", class: "btn", onclick: () => d.close() }, "Cancel"), el("button", { class: "solid" }, "Save settings"))));

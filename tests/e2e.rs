@@ -41,7 +41,11 @@ fn reference(id: usize) -> Value { oa(id, REFS[id - 100], [2000, 1986, 1989, 200
 
 fn any(base: &str, id: usize) -> Option<Value> {
     match id { 1 => Some(main_work(base)), 100..=105 => Some(reference(id)), 200..=244 => Some(citing().swap_remove(id - 200)),
-        301 => Some(oa(301, "Tracing the meta-level: a tracing JIT compiler", 2009, 200, &[10], &[100, 102, 104])), 302 => Some(oa(302, "Unrelated gardening paper", 2001, 3, &[77], &[])), _ => None }
+        301 => Some(oa(301, "Tracing the meta-level: a tracing JIT compiler", 2009, 200, &[10], &[100, 102, 104])), 
+        // A preprint, and the paper it became.
+        400 => { let mut w = oa(400, "Tracing everything everywhere", 2023, 2, &[1], &[100]); w["type"] = json!("preprint"); w["primary_location"]["source"] = json!({"display_name": "bioRxiv", "type": "repository"}); Some(w) }
+        401 => { let mut w = oa(401, "Tracing everything everywhere", 2024, 9, &[1], &[100]); w["biblio"] = json!({"volume": "7", "issue": "3", "first_page": "21", "last_page": "40"}); Some(w) }
+        302 => Some(oa(302, "Unrelated gardening paper", 2001, 3, &[77], &[])), _ => None }
 }
 
 async fn works(Query(q): Query<HashMap<String, String>>, base: String) -> Response {
@@ -58,6 +62,13 @@ async fn works(Query(q): Query<HashMap<String, String>>, base: String) -> Respon
     if q.contains_key("group_by") { return Json(json!({"group_by": (2010..=2026).map(|y| json!({"key": y.to_string(), "count": 40 + (y - 2010) * 9})).collect::<Vec<_>>()})).into_response() }
     let list: Vec<Value> = if let Some(ids) = f.strip_prefix("openalex:") { ids.split('|').filter_map(|i| any(&base, i[1..].parse().ok()?)).collect() }
         else if let Some(d) = f.strip_prefix("doi:") { d.split('|').filter_map(|i| any(&base, i.rsplit('/').next()?.parse().ok()?)).collect() }
+        else if f.starts_with("cites:W1,from_publication_date") {
+            // Two more papers turn up after the first look. Only one test asks this.
+            static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let known = ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            citing().into_iter().take(if known { 5 } else { 7 }).collect()
+        }
+        else if f.starts_with("title_and_abstract.search:") { citing().into_iter().take(3).collect() }
         else if f.starts_with("cites:W1") {
             let mut l = citing();
             match q["sort"].as_str() { "publication_date:asc" => l.sort_by_key(|w| w["publication_year"].as_i64()), "publication_date:desc" => l.sort_by_key(|w| -w["publication_year"].as_i64().unwrap()), _ => {} }
@@ -155,6 +166,7 @@ fn mock(base: String, pdf: Vec<u8>) -> Router {
         .route("/works/{*id}", get(move |Path(id): Path<String>| async move {
             if id == "10.1145/1542476.1542528" { return Json(json!({"message": {"assertion": [{"name": "received", "value": "14 November 2008"}], "published-online": {"date-parts": [[2009, 6, 15]]},
                 "updated-by": [{"DOI": "10.1145/fix1", "type": "correction", "label": "Correction", "source": "publisher", "updated": {"date-parts": [[2010, 1, 5]]}}]}})).into_response() }
+            if id == "10.5555/400" { return Json(json!({"message": {"relation": {"is-preprint-of": [{"id-type": "doi", "id": "10.5555/401"}]}}})).into_response() }
             let n = if id == "doi:10.1145/1542476.1542528" { Some(1) } else { id.trim_start_matches("doi:10.5555/").trim_start_matches('W').parse().ok() };
             n.and_then(|n| any(&b2, n)).map_or(StatusCode::NOT_FOUND.into_response(), |w| Json(w).into_response())
         }))
@@ -495,6 +507,117 @@ async fn a_refused_semantic_scholar_key_is_set_aside() {
     assert_eq!(s["s2_key_refused"], false);
     let (_, s) = p(format!("{b}/settings"), json!({"s2_key": ""})).await;
     assert_eq!(s["s2_key_refused"], false);
+}
+
+async fn text(u: String) -> (String, String) {
+    let r = client().get(&u).send().await.unwrap().error_for_status().unwrap();
+    (r.headers().get("content-disposition").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default(), r.text().await.unwrap())
+}
+async fn del(u: String) -> Value { client().delete(u).header("x-papercow", "1").send().await.unwrap().error_for_status().unwrap().json().await.unwrap() }
+
+#[tokio::test]
+async fn follows_preprints_notes_and_citations() {
+    let (b, d, _r, _) = start(7496).await;
+    let open = |i: &'static str| { let b = b.clone(); async move { p(format!("{b}/open"), json!({"input": i})).await.1 } };
+    let v = open("10.1145/1542476.1542528").await;
+    let id = v["paper"]["id"].as_i64().unwrap();
+    let u = format!("{b}/papers/{id}");
+
+    // Watch lists: what is out already is not news; what turns up later is.
+    let (st, f) = p(format!("{b}/following"), json!({"kind": "paper", "target": "W1", "label": TITLE})).await;
+    assert_eq!(st, 200, "{f}");
+    let w = &f["watches"][0];
+    assert_eq!((w["new_count"].as_i64(), w["earlier"].as_array().unwrap().len()), (Some(0), 5), "{f}");
+    assert_eq!(p(format!("{b}/following"), json!({"kind": "topic", "target": "Tracing, JIT"})).await.1["watches"][1]["target"], "tracing jit");
+    assert_eq!(p(format!("{b}/following"), json!({"kind": "author", "target": "x"})).await.0, 400);
+    assert_eq!(g(u.clone()).await["watch"], w["id"]);
+    let (_, f) = p(format!("{b}/following/check"), json!({})).await;
+    assert_eq!(f["watches"][0]["new_count"], 2, "{f}");
+    assert_eq!(f["watches"][1]["new_count"], 0);
+    assert_eq!(g(format!("{b}/updates")).await["new"], 2);
+    let (_, f) = p(format!("{b}/following/seen"), json!({"id": w["id"]})).await;
+    assert_eq!((f["watches"][0]["new_count"].as_i64(), f["checking"].as_bool()), (Some(0), Some(false)));
+    assert_eq!(del(format!("{b}/following/{}", w["id"])).await["watches"].as_array().unwrap().len(), 1);
+
+    // A .bib file that follows the library, and never replaces somebody's own.
+    let bib = d.path().join("thesis.bib");
+    let own = d.path().join("own.bib");
+    std::fs::write(&own, "@book{mine}").unwrap();
+    assert_eq!(p(format!("{b}/settings"), json!({"bib_file": own})).await.0, 400);
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "@book{mine}");
+    assert_eq!(p(format!("{b}/settings"), json!({"bib_file": "library.bib"})).await.0, 400, "needs a full path");
+    let (st, s) = p(format!("{b}/settings"), json!({"bib_file": bib})).await;
+    assert_eq!((st, &s["bib_problem"]), (200, &Value::Null), "{s}");
+    assert!(std::fs::read_to_string(&bib).unwrap().contains("@inproceedings{12009trace"));
+
+    // A preprint that has come out: switching keeps the key and the notes.
+    let v = open("10.5555/400").await;
+    assert_eq!(v["preprint"], true, "{v}");
+    let pre = format!("{b}/papers/{}", v["paper"]["id"]);
+    assert!(std::fs::read_to_string(&bib).unwrap().contains("@misc{12023tracing"), "the file follows a new paper");
+    p(format!("{pre}/notes"), json!({"note": "Compare with ours"})).await;
+    let n = g(format!("{pre}/published")).await;
+    assert_eq!(n["work"]["doi"], "10.5555/401", "{n}");
+    assert_eq!(g(format!("{b}/updates")).await["published"][0]["venue"], "Test Conference on Languages");
+    let (st, n) = p(format!("{pre}/published"), json!({"use": true})).await;
+    assert_eq!((st, n["paper"]["work"]["year"].as_i64(), n["preprint"].as_bool()), (200, Some(2024), Some(false)), "{n}");
+    assert_eq!(g(format!("{pre}/notes")).await["notes"][0]["note"], "Compare with ours");
+    let t = std::fs::read_to_string(&bib).unwrap();
+    assert!(t.contains("@inproceedings{12023tracing") && t.contains("pages = {21--40}"), "{t}");
+    assert!(g(format!("{b}/updates")).await["published"].as_array().unwrap().is_empty());
+
+    // Highlights and notes.
+    let (st, n) = p(format!("{u}/notes"), json!({"page": 1, "quote": "finds hot loops", "color": "green", "note": "The core idea"})).await;
+    assert_eq!(st, 200, "{n}");
+    let nid = &n["id"];
+    assert_eq!(p(format!("{u}/notes"), json!({"page": 1, "quote": "x", "color": "url(x)"})).await.0, 400);
+    assert_eq!(p(format!("{u}/notes/{nid}"), json!({"color": "pink"})).await.1["notes"][0]["note"], "The core idea");
+    let (name, md) = text(format!("{u}/notes.md")).await;
+    assert!(name.contains("12009tracebased.md") && md.contains("> finds hot loops") && md.contains("citekey: \"12009tracebased\""), "{name} {md}");
+    assert!(text(format!("{b}/notes.md")).await.1.contains("Compare with ours"));
+    assert!(del(format!("{u}/notes/{nid}")).await["notes"].as_array().unwrap().is_empty());
+
+    // Citations in other formats.
+    assert_eq!(g(format!("{b}/export?format=ris")).await["count"], 2);
+    let a = g(format!("{b}/export?format=apa&ids={id}")).await;
+    assert!(a["text"].as_str().unwrap().contains("(2009). Trace-based"), "{a}");
+    assert!(text(format!("{b}/export?format=bib&save=1")).await.0.contains("papercow.bib"));
+    del(pre).await;
+    assert!(!std::fs::read_to_string(&bib).unwrap().contains("tracing"), "and a removed one");
+}
+
+#[tokio::test]
+async fn runs_a_systematic_review() {
+    let (b, _d, _r, _) = start(7497).await;
+    p(format!("{b}/open"), json!({"input": "10.5555/301"})).await;
+    let (st, r) = p(format!("{b}/reviews"), json!({"title": "Tracing", "question": "Does it help?"})).await;
+    assert_eq!(st, 200, "{r}");
+    let u = format!("{b}/reviews/{}", r["id"]);
+    let import = |t: &'static str, source: &'static str| { let u = u.clone(); async move {
+        let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(t.as_bytes()).file_name("x.ris"));
+        let r = client().post(format!("{u}/import?source={source}&kind=database")).header("x-papercow", "1").multipart(form).send().await.unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap())
+    } };
+    let one = "TY  - JOUR\nTI  - A study of tracing compilers\nDO  - 10.5555/900\nER  - \nTY  - JOUR\nTI  - =HYPERLINK(1) and gardens\nER  - \n";
+    assert_eq!(import(one, "Scopus").await, (200, json!({"added": 2, "duplicates": 0})));
+    assert_eq!(import("@article{a, title={A study of tracing compilers}, doi={10.5555/900}}", "ACM").await.1["duplicates"], 1);
+    assert_eq!(import("nothing here", "ACM").await.0, 400);
+    assert_eq!(p(format!("{u}/add?source=My%20library&kind=other"), json!({"ids": null})).await.1["added"], 1);
+
+    let items = g(format!("{u}/items?view=screen")).await["items"].clone();
+    assert_eq!(items.as_array().unwrap().len(), 2, "the duplicate and the hand-picked paper are not screened: {items}");
+    let dec = |i: &Value, v: Value| p(format!("{u}/items/{}", i["id"]), v);
+    dec(&items[0], json!({"stage": "screen", "decision": "include"})).await;
+    dec(&items[1], json!({"stage": "screen", "decision": "exclude"})).await;
+    assert_eq!(dec(&items[0], json!({"stage": "full", "decision": "exclude"})).await.0, 400, "a reason is needed");
+    let (_, r) = dec(&items[0], json!({"stage": "full", "decision": "include"})).await;
+    assert_eq!(r["views"], json!({"screen": 0, "full": 1, "included": 1, "excluded": 1, "duplicates": 1}), "{r}");
+    let (_, svg) = text(format!("{u}/prisma.svg")).await;
+    assert!(svg.starts_with("<svg") && svg.contains("Duplicate records (n = 1)") && svg.contains("My library (n = 1)"), "{svg}");
+    assert!(text(format!("{u}/decisions.csv")).await.1.contains("\"'=HYPERLINK(1) and gardens\""), "no formulas in spreadsheets");
+    assert_eq!(g(format!("{b}/export?review={}&format=bib", r["id"])).await["count"], 1);
+    del(u).await;
+    assert!(g(format!("{b}/reviews")).await["reviews"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test]

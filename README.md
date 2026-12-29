@@ -64,13 +64,39 @@ On the library page:
 - **Tick papers** to work with several at once (up to eight):
   - **Compare** puts their method side by side: research questions, data, test setup, validation, results, limitations, plus the statistics check and code links. "Read with AI" fills in the papers that were only read by rules. "Copy as Markdown" gives the table for your notes.
   - **Ask these papers** asks them one question together. Answers cite paper and page, like [P2, p. 5], and quotes are checked against the PDFs. Without an AI model you get the best-matching passages. Nothing is saved.
+- **Cite** (for ticked papers) and **Export citations** (for all of them) give BibTeX, RIS, APA, MLA, IEEE or Vancouver, to copy or save.
+- **Export notes** saves every highlight and note as one Markdown file.
 - **Map of your library** draws how your papers connect: who cites whom, groups of papers that build on the same work, and the papers several of yours cite that aren't in your library yet. The groups are also listed below the map.
+
+### Following new work
+
+Follow a paper (in its Cited by panel) to hear about new papers citing it, an author (on their profile), or a topic (in Current work, or on the **Following** page). PaperCow looks when it starts and twice a day while it is open, and your library page says what is new. What was already out when you started following is not reported.
+
+Preprints in your library are looked up once a week. When one has been published, its Overview offers to switch to the published version. Your PDF, notes, chat and BibTeX key stay as they are.
+
+You can turn both off in Settings.
+
+### LaTeX
+
+Name a `.bib` file in Settings and PaperCow keeps it up to date with your whole library. Each paper's key is given once and then kept, so `\cite` commands go on working. PaperCow never overwrites a `.bib` file it didn't make, and changes you make in its file by hand are lost.
+
+### Systematic reviews
+
+Under **Systematic reviews** in your library:
+
+1. Export the results of each database search as RIS, PubMed (`.nbib`) or BibTeX, and import the files one source at a time. Repeats are spotted and counted; you can undo a wrong match.
+2. Screen titles and abstracts one by one, with the keys I (include), E (exclude), S (skip), D (duplicate) and U (undo).
+3. Decide on the full texts. Each exclusion needs a reason.
+4. Save the PRISMA 2020 flow diagram (SVG), every decision (CSV), and the citations of the included studies.
+
+Imported records stay in the review; they are not added to your library until you open them.
 
 ## What each panel does
 
 | Panel | What you get | Where it comes from |
 | --- | --- | --- |
-| Overview | Details, abstract, BibTeX, chart of older and newer connected papers | OpenAlex, arXiv |
+| Overview | Details, abstract, citation, chart of older and newer connected papers | OpenAlex, arXiv |
+| Notes | Your highlights and notes. Select text in the PDF to add one; export as Markdown for Obsidian, Logseq or any editor | You |
 | Chat | Answers with page links; quotes checked against the PDF | Your AI model. Without one: best-matching passages |
 | Method | Research questions, method, data, test setup, validation, results, limits, future work | Your AI model, or built-in rules |
 | Score | 12 checks with visible reasons and weights you can change | Rules in `src/score.rs`, no AI |
@@ -96,11 +122,16 @@ On the library page:
 - **A working link isn't proof the code or data are complete.** Open the repository to see what is there.
 - **The map only knows papers matched to a published record**, and draws its groups from citations and shared references, not from what the papers say.
 - **Asking several papers at once sends less of each**: the text limit in Settings is shared between them, so long papers are cut down to the parts that match the question.
+- **Following depends on OpenAlex.** A new paper shows up once OpenAlex lists it, usually days after it appears. Only papers dated within about the last year count as new, and at most 100 are looked at per check.
+- **A published version can be missed** when its title changed and neither arXiv nor Crossref links the two.
+- **Citations are only as good as the public record.** Check names, capitals and page numbers before you submit. Formatted styles are plain text, without italics.
+- **Highlights are kept by PaperCow, not written into the PDF.** They need readable text, so scans can't be highlighted.
+- **Reviews are for one person.** There is no second screener or agreement score, and each record counts as one report and one study.
 - **Author profiles** are built automatically by OpenAlex and sometimes mix up people with the same name.
 
 ## Privacy
 
-The library, PDFs, chats and keys stay in one folder on your computer (shown in Settings; on Windows, `%APPDATA%\papercow\data`). The server accepts connections from this computer only. Paper titles, IDs and topics go to the services above. The Checks tab visits the code and data links printed in the paper, and asks Crossref about the DOIs of its references. With the Zotero web library, your Zotero key goes only to zotero.org. The paper's text goes only to the AI provider you choose, and only when you chat or press "Read with AI".
+The library, PDFs, notes, reviews, chats and keys stay in one folder on your computer (shown in Settings; on Windows, `%APPDATA%\papercow\data`). The server accepts connections from this computer only. Paper titles, IDs and topics go to the services above. The Checks tab visits the code and data links printed in the paper, and asks Crossref about the DOIs of its references. What you follow is looked up at OpenAlex, and preprints also at arXiv and Crossref, without you pressing anything; turn this off in Settings. With the Zotero web library, your Zotero key goes only to zotero.org. The paper's text goes only to the AI provider you choose, and only when you chat or press "Read with AI".
 
 ## Code map
 
@@ -115,10 +146,15 @@ src/statcheck.rs  p-values recomputed from reported tests, and the GRIM test
 src/availability.rs  code and data statements, and checking their links
 src/stance.rs     whether citing papers back a paper up or push back
 src/library.rs    across the library: search, compare, asking several papers, the map
+src/follow.rs     watch lists, and preprints that have been published
+src/notes.rs      highlights and notes
+src/cite.rs       BibTeX, RIS and formatted citations, and the .bib file
+src/review.rs     systematic reviews and the PRISMA diagram
 src/llm.rs        Claude and OpenAI-style models
 src/sources/      one file per outside service
 web/              the interface (no build step, packed into the program)
 web/across.js     the library pages: search, compare, ask, map
+web/notes.js, cite.js, follow.js, review.js  one per feature
 assets/           the Windows program icon
 tests/e2e.rs      full run against stand-in services
 ```

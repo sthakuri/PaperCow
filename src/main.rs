@@ -5,18 +5,22 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod availability;
+mod cite;
 mod config;
 mod db;
 #[cfg(windows)]
 mod desktop;
+mod follow;
 mod http;
 mod ids;
 mod insight;
 mod library;
 mod llm;
 mod model;
+mod notes;
 mod papers;
 mod pdf;
+mod review;
 mod score;
 mod sources;
 mod stance;
@@ -68,6 +72,10 @@ pub struct Inner {
     syncing: AtomicBool,
     /// Semantic Scholar turned the saved key down; requests go without it until the key changes.
     pub s2_key_refused: AtomicBool,
+    /// Looking for new papers and published versions right now.
+    pub checking: AtomicBool,
+    /// Why the .bib file could not be written, if so.
+    pub bib_problem: Mutex<Option<String>>,
 }
 pub type App = Arc<Inner>;
 
@@ -115,6 +123,7 @@ fn run() -> anyhow::Result<()> {
     let app: App = Arc::new(Inner {
         http: http::Http::new(conn.clone())?, db: conn, eps: Endpoints::from_env(),
         settings: RwLock::new(Settings::load(&dir)?), dir: dir.clone(), syncing: AtomicBool::new(false), s2_key_refused: AtomicBool::new(false),
+        checking: AtomicBool::new(false), bib_problem: Mutex::new(None),
     });
     let rt = tokio::runtime::Runtime::new()?;
     let listener = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", args.port)))
@@ -123,6 +132,7 @@ fn run() -> anyhow::Result<()> {
     let stop = if window { "Close the window to stop." } else { "Press Ctrl+C to stop." };
     println!("PaperCow is running at {url}\nLibrary: {}\n{stop}", dir.display());
     if let Some(p) = args.paper { url += &format!("#open={}", urlencoding::encode(&p)) }
+    rt.spawn(follow::keep_checking(app.clone()));
     let server = axum::serve(listener, router(app));
     if window {
         let task = rt.spawn(server.into_future());
@@ -156,6 +166,22 @@ fn router(app: App) -> Router {
         .route("/api/compare", get(compare))
         .route("/api/ask", post(ask))
         .route("/api/map", get(map))
+        .route("/api/export", get(export))
+        .route("/api/notes.md", get(all_notes))
+        .route("/api/updates", get(updates))
+        .route("/api/following", get(following).post(follow_new))
+        .route("/api/following/check", post(follow_check))
+        .route("/api/following/seen", post(follow_seen))
+        .route("/api/following/{id}", delete(unfollow))
+        .route("/api/reviews", get(reviews).post(review_new))
+        .route("/api/reviews/{id}", get(review_get).post(review_edit).delete(review_delete))
+        .route("/api/reviews/{id}/items", get(review_items))
+        .route("/api/reviews/{id}/items/{item}", post(review_decide))
+        .route("/api/reviews/{id}/add", post(review_add))
+        .route("/api/reviews/{id}/import", post(review_import))
+        .route("/api/reviews/{id}/source", delete(review_source))
+        .route("/api/reviews/{id}/prisma.svg", get(review_svg))
+        .route("/api/reviews/{id}/decisions.csv", get(review_csv))
         .route("/api/open", post(open_paper))
         .route("/api/upload", post(upload))
         .route("/api/papers/{id}", get(paper).delete(remove))
@@ -163,6 +189,10 @@ fn router(app: App) -> Router {
         .route("/api/papers/{id}/fetch-pdf", post(fetch_pdf))
         .route("/api/papers/{id}/match", post(rematch))
         .route("/api/papers/{id}/text", post(add_text))
+        .route("/api/papers/{id}/notes", get(note_list).post(note_add))
+        .route("/api/papers/{id}/notes/{note}", post(note_edit).delete(note_delete))
+        .route("/api/papers/{id}/notes.md", get(note_file))
+        .route("/api/papers/{id}/published", get(published).post(published_choice))
         .route("/api/papers/{id}/references", get(references))
         .route("/api/papers/{id}/citations", get(citations))
         .route("/api/papers/{id}/similar", get(similar))
@@ -185,9 +215,18 @@ fn router(app: App) -> Router {
         .route("/api/zotero/collections", get(zotero_collections))
         .route("/api/zotero/sync", post(zotero_sync))
         .fallback(get(asset))
+        .layer(middleware::from_fn_with_state(app.clone(), keep_bib))
         .layer(DefaultBodyLimit::max(pdf::MAX_PDF + 1024 * 1024))
         .layer(middleware::from_fn(guard))
         .with_state(app)
+}
+
+/// After anything that may have changed the library, bring the .bib file up to date.
+async fn keep_bib(State(a): State<App>, req: Request, next: Next) -> Response {
+    let changes = !matches!(*req.method(), Method::GET | Method::HEAD);
+    let r = next.run(req).await;
+    if changes && r.status().is_success() { cite::sync(&a) }
+    r
 }
 
 /// Only this computer's own browser tab may talk to the server. The Host check
@@ -257,7 +296,9 @@ async fn library(State(a): State<App>) -> Out { Ok(Json(json!({"papers": db::all
 fn one(a: &App, id: i64, notes: Vec<String>) -> Out {
     let p = db::get(&a.db(), id)?;
     let q = insight::topic_query(&p);
-    let mut v = json!({"paper": p, "notes": notes, "bibtex": p.work.bibtex()});
+    let (key, w) = (db::cite_key(&a.db(), id, &p.work)?, &p.work);
+    let watched = if w.id.is_empty() { None } else { follow::following(&a.db(), "paper", &w.id)? };
+    let mut v = json!({"paper": p, "notes": notes, "bibtex": cite::bibtex(w, &key), "watch": watched, "preprint": p.matched && w.is_preprint()});
     v["paper"]["topic_query"] = json!(q);
     v["paper"]["printed_refs"] = json!(textscan::references(&p.pages).len());
     v["paper"]["cite_style"] = json!(textscan::cite_style(&p.pages));
@@ -318,6 +359,7 @@ async fn rematch(State(a): State<App>, Path(id): Path<i64>, Json(i): Json<Input>
         papers::Found::Work(w) => {
             if db::find(&a.db(), &w)?.is_some_and(|p| p.id != id) { return Err(anyhow!("“{}” is already in your library", w.title).into()) }
             db::set_work(&a.db(), id, &w)?;
+            db::forget_key(&a.db(), id)?; // it is another paper now
             one(&a, id, vec![])
         }
         papers::Found::Choices(c) => Ok(Json(json!({"choices": c}))),
@@ -432,8 +474,153 @@ async fn author(State(a): State<App>, Path(id): Path<String>, Query(q): Q) -> Ou
     let sort = pick(&q, "sort", &["publication_date:desc", "cited_by_count:desc"]);
     let (who, works) = tokio::join!(sources::openalex::author(&a, &id), sources::openalex::author_works(&a, &id, sort, page_no(&q)));
     let (total, items) = works?;
-    Ok(Json(json!({"author": who?.ok_or_else(|| anyhow!("No profile found"))?, "total": total, "items": items})))
+    let watch = follow::following(&a.db(), "author", &id)?;
+    Ok(Json(json!({"watch": watch, "author": who?.ok_or_else(|| anyhow!("No profile found"))?, "total": total, "items": items})))
 }
+
+// ---- highlights and notes ----
+
+/// Text to save as a file.
+fn file(name: &str, mime: &str, text: String) -> Response {
+    let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect();
+    ([(header::CONTENT_TYPE, format!("{mime}; charset=utf-8")), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")), (header::CACHE_CONTROL, "no-store".into())], text).into_response()
+}
+
+async fn note_list(State(a): State<App>, Path(id): Path<i64>) -> Out { Ok(Json(json!({"notes": notes::all(&a.db(), id)?}))) }
+async fn note_add(State(a): State<App>, Path(id): Path<i64>, Json(n): Json<notes::Note>) -> Out {
+    let new = notes::add(&a.db(), id, &n)?;
+    Ok(Json(json!({"id": new, "notes": notes::all(&a.db(), id)?})))
+}
+async fn note_edit(State(a): State<App>, Path((id, note)): Path<(i64, i64)>, Json(v): Json<Value>) -> Out {
+    notes::edit(&a.db(), id, note, v["note"].as_str(), v["color"].as_str())?;
+    note_list(State(a), Path(id)).await
+}
+async fn note_delete(State(a): State<App>, Path((id, note)): Path<(i64, i64)>) -> Out {
+    notes::delete(&a.db(), id, note)?;
+    note_list(State(a), Path(id)).await
+}
+async fn note_file(State(a): State<App>, Path(id): Path<i64>) -> Out<Response> {
+    let c = a.db();
+    let w = db::get(&c, id)?.work;
+    let key = db::cite_key(&c, id, &w)?;
+    Ok(file(&format!("{key}.md"), "text/markdown", notes::markdown(&w, &key, &notes::all(&c, id)?, true)))
+}
+async fn all_notes(State(a): State<App>) -> Out<Response> { Ok(file("papercow-notes.md", "text/markdown", notes::everything(&a.db())?)) }
+
+// ---- citations ----
+
+/// `?format=bib` and so on, for the whole library, `&ids=1,2`, or what a `&review=1` included. `&save=1` downloads a file.
+async fn export(State(a): State<App>, Query(q): Q) -> Out<Response> {
+    let format = pick(&q, "format", &cite::FORMATS);
+    let list = match (q.get("review"), q.get("ids")) {
+        (Some(r), _) => cite::with_keys(review::included(&a.db(), r.parse().map_err(|_| anyhow!("Unknown review"))?)?),
+        (_, Some(l)) => {
+            let ids: Vec<i64> = l.split(',').map(|x| x.trim().parse()).collect::<Result<_, _>>().map_err(|_| anyhow!("Unknown paper"))?;
+            cite::from_library(&a.db(), Some(&ids))?
+        }
+        _ => cite::from_library(&a.db(), None)?,
+    };
+    if list.is_empty() { return Err(anyhow!("There are no papers to cite").into()) }
+    let text = cite::export(&list, format)?;
+    if !q.contains_key("save") { return Ok(Json(json!({"text": text, "count": list.len()})).into_response()) }
+    let name = if list.len() == 1 { list[0].0.clone() } else { "papercow".into() };
+    Ok(match format {
+        "bib" => file(&format!("{name}.bib"), "application/x-bibtex", text),
+        "ris" => file(&format!("{name}.ris"), "application/x-research-info-systems", text),
+        _ => file(&format!("{name}-{format}.txt"), "text/plain", text),
+    })
+}
+
+// ---- keeping up ----
+
+async fn updates(State(a): State<App>) -> Out { Ok(Json(follow::brief(&a)?)) }
+async fn following(State(a): State<App>) -> Out { Ok(Json(follow::overview(&a)?)) }
+
+#[derive(Deserialize)]
+struct Follow { kind: String, target: String, #[serde(default)] label: String }
+async fn follow_new(State(a): State<App>, Json(f): Json<Follow>) -> Out {
+    follow::add(&a, &f.kind, &f.target, &f.label).await?;
+    following(State(a)).await
+}
+async fn unfollow(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    follow::remove(&a.db(), id)?;
+    following(State(a)).await
+}
+async fn follow_seen(State(a): State<App>, Json(v): Json<Value>) -> Out {
+    follow::seen(&a.db(), v["id"].as_i64())?;
+    following(State(a)).await
+}
+async fn follow_check(State(a): State<App>) -> Out {
+    follow::check(&a, true).await?;
+    following(State(a)).await
+}
+async fn published(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    let p = db::get(&a.db(), id)?;
+    Ok(Json(json!({"work": follow::published(&a, &p).await?})))
+}
+async fn published_choice(State(a): State<App>, Path(id): Path<i64>, Json(v): Json<Value>) -> Out {
+    if v["use"] == true { follow::use_published(&a.db(), id)? } else { follow::keep_preprint(&a.db(), id)? }
+    one(&a, id, vec![])
+}
+
+// ---- systematic reviews ----
+
+async fn reviews(State(a): State<App>) -> Out { Ok(Json(json!({"reviews": review::list(&a.db())?}))) }
+#[derive(Deserialize)]
+struct Heading { title: String, #[serde(default)] question: String }
+async fn review_new(State(a): State<App>, Json(h): Json<Heading>) -> Out {
+    let id = review::create(&a.db(), &h.title, &h.question)?;
+    review_get(State(a), Path(id)).await
+}
+async fn review_get(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    let c = a.db();
+    let mut v = review::get(&c, id)?;
+    v["reasons"] = json!(review::reasons(&c, id)?);
+    Ok(Json(v))
+}
+async fn review_edit(State(a): State<App>, Path(id): Path<i64>, Json(h): Json<Heading>) -> Out {
+    review::rename(&a.db(), id, &h.title, &h.question)?;
+    review_get(State(a), Path(id)).await
+}
+async fn review_delete(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    review::delete(&a.db(), id)?;
+    Ok(Json(json!({})))
+}
+async fn review_items(State(a): State<App>, Path(id): Path<i64>, Query(q): Q) -> Out {
+    let offset = q.get("offset").and_then(|o| o.parse().ok()).unwrap_or(0);
+    Ok(Json(json!({"items": review::items(&a.db(), id, q.get("view").map_or("screen", |v| v.as_str()), offset)?})))
+}
+async fn review_decide(State(a): State<App>, Path((id, item)): Path<(i64, i64)>, Json(d): Json<review::Decision>) -> Out {
+    review::decide(&a.db(), id, item, &d)?;
+    review_get(State(a), Path(id)).await
+}
+fn source_of(q: &HashMap<String, String>) -> (&str, &str) { let g = |k: &str| q.get(k).map_or("", |v| v.as_str()); (g("source"), g("kind")) }
+
+/// Papers of the library, all or `ids`, as records of the review.
+async fn review_add(State(a): State<App>, Path(id): Path<i64>, Query(q): Q, Json(v): Json<Value>) -> Out {
+    let ids: Option<Vec<i64>> = v["ids"].as_array().map(|l| l.iter().filter_map(Value::as_i64).collect());
+    let mut c = a.db();
+    let works = review::from_library(&c, ids.as_deref())?;
+    let (source, kind) = source_of(&q);
+    Ok(Json(review::add(&mut c, id, &works, source, kind)?))
+}
+/// A file of search results exported from a database.
+async fn review_import(State(a): State<App>, Path(id): Path<i64>, Query(q): Q, m: Multipart) -> Out {
+    let works = review::read(&read_file(m).await?.1)?;
+    let (source, kind) = source_of(&q);
+    Ok(Json(review::add(&mut a.db(), id, &works, source, kind)?))
+}
+async fn review_source(State(a): State<App>, Path(id): Path<i64>, Query(q): Q) -> Out {
+    let (source, kind) = source_of(&q);
+    review::remove_source(&mut a.db(), id, source, kind)?;
+    review_get(State(a), Path(id)).await
+}
+async fn review_svg(State(a): State<App>, Path(id): Path<i64>, Query(q): Q) -> Out<Response> {
+    let s = review::svg(&a.db(), id)?;
+    if q.contains_key("save") { return Ok(file("prisma-flow-diagram.svg", "image/svg+xml", s)) }
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], s).into_response())
+}
+async fn review_csv(State(a): State<App>, Path(id): Path<i64>) -> Out<Response> { Ok(file("review-decisions.csv", "text/csv", review::csv(&a.db(), id)?)) }
 
 // ---- across the library ----
 
@@ -557,6 +744,7 @@ async fn settings(State(a): State<App>) -> Out {
     Ok(Json(json!({
         "provider": e.provider, "model": s.model, "default_claude_model": config::DEFAULT_CLAUDE_MODEL, "openai_base": s.openai_base, "context_chars": s.context_chars,
         "has": {"openalex_key": !e.openalex_key.is_empty(), "s2_key": !e.s2_key.is_empty(), "anthropic_key": !e.anthropic_key.is_empty(), "openai_key": !e.openai_key.is_empty()},
+        "bib_file": s.bib_file, "bib_problem": a.bib_problem.lock().unwrap().clone(), "auto_check": !s.no_auto_check,
         "ai_ready": e.ai_ready(), "data_dir": a.dir.display().to_string(),
         "s2_key_refused": !e.s2_key.is_empty() && a.s2_key_refused.load(Ordering::Relaxed),
         "zotero": {"mode": s.zotero_mode, "user": s.zotero_user, "has_key": !e.zotero_key.is_empty(),
@@ -582,6 +770,8 @@ async fn save_settings(State(a): State<App>, _h: HeaderMap, Json(v): Json<Value>
                           ("zotero_collection", &mut n.zotero_collection), ("zotero_collection_name", &mut n.zotero_collection_name)] {
             if let Some(x) = v[k].as_str() { *slot = x.trim().to_string() }
         }
+        if let Some(p) = v["bib_file"].as_str() { n.bib_file = p.trim().trim_matches('"').to_string(); if n.bib_file != s.bib_file { cite::check_place(&n.bib_file)? } }
+        if let Some(on) = v["auto_check"].as_bool() { n.no_auto_check = !on }
         if !matches!(n.zotero_mode.as_str(), "" | "local" | "web") { return Err(anyhow!("Unknown Zotero connection").into()) }
         if !n.zotero_user.bytes().all(|b| b.is_ascii_digit()) { return Err(anyhow!("The Zotero user ID is a number. It is shown on zotero.org/settings/keys.").into()) }
         if !n.zotero_collection.is_empty() && !sources::zotero::is_key(&n.zotero_collection) { return Err(anyhow!("Unknown Zotero collection").into()) }
@@ -599,6 +789,7 @@ async fn save_settings(State(a): State<App>, _h: HeaderMap, Json(v): Json<Value>
         if n.s2_key != s.s2_key { a.s2_key_refused.store(false, Ordering::Relaxed) }
         *s = n;
     }
+    cite::sync(&a);
     settings(State(a)).await
 }
 
@@ -638,6 +829,7 @@ async fn zotero_sync(State(a): State<App>) -> Out<Response> {
         }
         let added = db::all(&a.db()).map(|p| p.len()).unwrap_or(0).saturating_sub(before);
         a.syncing.store(false, Ordering::SeqCst);
+        cite::sync(&a);
         let _ = tx.send(ev("done", json!({"total": total, "added": added, "missing": missing, "problem": problem}))).await;
     });
     let stream = futures_util::stream::unfold(out, |mut r| async move { r.recv().await.map(|x| (x, r)) });
