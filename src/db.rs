@@ -18,6 +18,9 @@ pub fn open(dir: &Path) -> Result<Connection> {
          CREATE TABLE IF NOT EXISTS chat(
             id INTEGER PRIMARY KEY, paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
             role TEXT NOT NULL, text TEXT NOT NULL, meta TEXT NOT NULL DEFAULT '{}', at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS extras(
+            paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, kind TEXT NOT NULL,
+            data TEXT NOT NULL, PRIMARY KEY(paper_id, kind));
          CREATE TABLE IF NOT EXISTS zotero_items(key TEXT PRIMARY KEY, paper_id INTEGER NOT NULL, at INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS http_cache(url TEXT PRIMARY KEY, body TEXT, fetched_at INTEGER NOT NULL);
          CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(text, paper_id UNINDEXED, page UNINDEXED, tokenize='porter unicode61');",
@@ -80,6 +83,8 @@ pub fn insert(c: &Connection, w: &Work, matched: bool) -> Result<i64> {
 
 pub fn set_work(c: &Connection, id: i64, w: &Work) -> Result<()> {
     c.execute("UPDATE papers SET work=?2, matched=1 WHERE id=?1", params![id, serde_json::to_string(w)?])?;
+    // Results about the old record no longer apply.
+    c.execute("DELETE FROM extras WHERE paper_id=?1", [id])?;
     Ok(())
 }
 
@@ -125,15 +130,39 @@ pub fn delete(c: &mut Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+const STOP: &[&str] = &["the","and","for","are","was","were","what","which","how","does","did","this","that","with","from","paper","papers","they","their","is","of","in","a","an","to","do","it","on","by","who","why","when","where","authors","about","there","any","can","be","or","as","these","them","compare","each","other"];
+
+/// The words of a question, quoted for a full-text query, without filler words.
+fn question_words(query: &str) -> Vec<String> {
+    query.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 1 && !STOP.contains(&w.to_lowercase().as_str()))
+        .map(|w| format!("\"{w}\"")).collect()
+}
+
 /// Best-matching passages (BM25), as (page, text).
 pub fn search(c: &Connection, id: i64, query: &str, limit: usize) -> Result<Vec<(usize, String)>> {
-    const STOP: &[&str] = &["the","and","for","are","was","were","what","which","how","does","did","this","that","with","from","paper","they","their","is","of","in","a","an","to","do","it","on","by","who","why","when","where","authors","about","there","any","can","be","or","as"];
-    let words: Vec<String> = query.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() > 1 && !STOP.contains(&w.to_lowercase().as_str()))
-        .map(|w| format!("\"{w}\"")).collect();
+    let words = question_words(query);
     if words.is_empty() { return Ok(vec![]) }
     let mut s = c.prepare("SELECT page,text FROM chunks WHERE chunks MATCH ?1 AND paper_id=?2 ORDER BY bm25(chunks) LIMIT ?3")?;
     Ok(s.query_map(params![words.join(" OR "), id, limit as i64], |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Best-matching passages across several papers, as (paper id, page, text).
+pub fn search_in(c: &Connection, ids: &[i64], query: &str, limit: usize) -> Result<Vec<(i64, usize, String)>> {
+    let words = question_words(query);
+    if words.is_empty() || ids.is_empty() { return Ok(vec![]) }
+    let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    let mut s = c.prepare(&format!("SELECT paper_id,page,text FROM chunks WHERE chunks MATCH ?1 AND paper_id IN ({list}) ORDER BY bm25(chunks) LIMIT ?2"))?;
+    Ok(s.query_map(params![words.join(" OR "), limit as i64], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Full-text matches in the whole library, best first, as (paper id, page, snippet).
+/// The snippet marks matched words with \u{2} and \u{3}. `fts` is an FTS5 query.
+pub fn find_text(c: &Connection, fts: &str, limit: usize) -> Result<Vec<(i64, usize, String)>> {
+    let mut s = c.prepare("SELECT paper_id,page,snippet(chunks,0,char(2),char(3),'…',24) FROM chunks WHERE chunks MATCH ?1 ORDER BY bm25(chunks) LIMIT ?2")?;
+    Ok(s.query_map(params![fts, limit as i64], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -144,6 +173,17 @@ pub fn zotero_seen(c: &Connection, key: &str) -> Result<bool> {
 
 pub fn zotero_mark(c: &Connection, key: &str, paper_id: i64) -> Result<()> {
     c.execute("INSERT OR REPLACE INTO zotero_items(key,paper_id,at) VALUES(?1,?2,?3)", params![key, paper_id, now()])?;
+    Ok(())
+}
+
+/// Results kept for a paper, such as the AI's sorting of citing sentences.
+pub fn extra(c: &Connection, id: i64, kind: &str) -> Result<Option<Value>> {
+    let v: Option<String> = c.query_row("SELECT data FROM extras WHERE paper_id=?1 AND kind=?2", params![id, kind], |r| r.get(0)).optional()?;
+    Ok(v.and_then(|v| serde_json::from_str(&v).ok()))
+}
+
+pub fn set_extra(c: &Connection, id: i64, kind: &str, v: &Value) -> Result<()> {
+    c.execute("INSERT OR REPLACE INTO extras(paper_id,kind,data) VALUES(?1,?2,?3)", params![id, kind, v.to_string()])?;
     Ok(())
 }
 

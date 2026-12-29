@@ -44,7 +44,7 @@ export async function openSettings(d, done) {
     el("p", { class: "small soft" }, "With a cloud provider, the paper’s text is sent to that provider when you chat or use Read with AI.")),
   el("fieldset", {}, el("legend", {}, "Paper data"),
     row("OpenAlex key", f.openalex_key, "Free, and gives ten times more lookups a day. Get it at ", link("https://openalex.org/settings/api", "openalex.org"), "."),
-    row("Semantic Scholar key", f.s2_key, "Optional. Makes similar papers and citation quotes load more reliably. ", link("https://www.semanticscholar.org/product/api", "Request one"), ".")),
+    row("Semantic Scholar key", f.s2_key, s.s2_key_refused && el("strong", { class: "nof" }, "Semantic Scholar didn’t accept this key, so requests go without it. Paste a new key, or type a space to remove it. "), "Optional. Makes similar papers and citation quotes load more reliably. ", link("https://www.semanticscholar.org/product/api", "Request one"), ".")),
   el("fieldset", {}, el("legend", {}, "Zotero"), row("Connect to", zmode), zlocal, zuserRow, zkeyRow,
     el("p", { class: "small soft" }, "Then choose a collection in your library to bring its papers in.")),
   el("p", { class: "small soft" }, `Everything is stored in ${s.data_dir} on this computer.`), err,

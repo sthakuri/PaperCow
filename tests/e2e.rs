@@ -46,6 +46,12 @@ fn any(base: &str, id: usize) -> Option<Value> {
 
 async fn works(Query(q): Query<HashMap<String, String>>, base: String) -> Response {
     let f = q.get("filter").cloned().unwrap_or_default();
+    // Crossref, asked for many DOIs at once. One reference has been retracted.
+    if q.contains_key("rows") {
+        let items: Vec<Value> = f.split(',').filter_map(|d| d.strip_prefix("doi:")).map(|d| json!({"DOI": d, "updated-by": if d.ends_with("/103") {
+            json!([{"DOI": "10.5555/ret103", "type": "retraction", "label": "Retraction", "source": "retraction-watch", "updated": {"date-parts": [[2012, 3, 1]]}}]) } else { json!([]) }})).collect();
+        return Json(json!({"message": {"items": items}})).into_response();
+    }
     if q.get("group_by").is_some_and(|g| g.contains("author")) {
         return Json(json!({"group_by": [{"key": "https://openalex.org/A10", "key_display_name": "Test Author 10", "count": 11}, {"key": "https://openalex.org/A1", "key_display_name": "Test Author 1", "count": 9}, {"key": "https://openalex.org/A21", "key_display_name": "Test Author 21", "count": 4}]})).into_response();
     }
@@ -91,6 +97,9 @@ async fn claude(h: HeaderMap, Json(b): Json<Value>) -> Response {
     }
     let mut out = serde_json::Map::new();
     for k in b["output_config"]["format"]["schema"]["required"].as_array().unwrap() { out.insert(k.as_str().unwrap().into(), json!([])); }
+    if b["output_config"]["format"]["schema"]["required"] == json!(["items"]) {
+        return Json(json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": json!({"items": [{"n": 1, "stance": "supports", "sentence": 1, "reason": "Builds on its trace trees"}]}).to_string()}]})).into_response();
+    }
     out.insert("summary".into(), json!("A summary."));
     out.insert("search_phrase".into(), json!("tracing JIT"));
     out.insert("methodology".into(), json!([{"text": "Traces hot loops.", "quote": "We present a trace-based compilation technique", "inferred": false}, {"text": "Invented.", "quote": "we surveyed ten thousand developers", "inferred": false}]));
@@ -135,26 +144,39 @@ fn zotero(base: String) -> Router {
         }))
 }
 
+/// Semantic Scholar refuses a revoked key with 403, but answers without one.
+fn bad_s2_key(h: &HeaderMap) -> bool { h.get("x-api-key").is_some_and(|k| k == "revoked") }
+
 fn mock(base: String, pdf: Vec<u8>) -> Router {
     let (b1, b2) = (base.clone(), base.clone());
     Router::new()
         .merge(zotero(base))
         .route("/works", get(move |q| works(q, b1)))
         .route("/works/{*id}", get(move |Path(id): Path<String>| async move {
-            if id == "10.1145/1542476.1542528" { return Json(json!({"message": {"assertion": [{"name": "received", "value": "14 November 2008"}], "published-online": {"date-parts": [[2009, 6, 15]]}}})).into_response() }
+            if id == "10.1145/1542476.1542528" { return Json(json!({"message": {"assertion": [{"name": "received", "value": "14 November 2008"}], "published-online": {"date-parts": [[2009, 6, 15]]},
+                "updated-by": [{"DOI": "10.1145/fix1", "type": "correction", "label": "Correction", "source": "publisher", "updated": {"date-parts": [[2010, 1, 5]]}}]}})).into_response() }
             let n = if id == "doi:10.1145/1542476.1542528" { Some(1) } else { id.trim_start_matches("doi:10.5555/").trim_start_matches('W').parse().ok() };
             n.and_then(|n| any(&b2, n)).map_or(StatusCode::NOT_FOUND.into_response(), |w| Json(w).into_response())
         }))
         .route("/authors", get(|Query(q): Query<HashMap<String, String>>| async move { Json(json!({"results": q["filter"][9..].split('|').map(|i| profile(i[1..].parse().unwrap())).collect::<Vec<_>>()})) }))
         .route("/authors/{id}", get(|Path(id): Path<String>| async move { Json(profile(id[1..].parse().unwrap())) }))
-        .route("/graph/v1/paper/{*p}", get(|Path(p): Path<String>| async move {
+        .route("/graph/v1/paper/{*p}", get(|Path(p): Path<String>, h: HeaderMap| async move {
+            if bad_s2_key(&h) { return (StatusCode::FORBIDDEN, Json(json!({"message": "Forbidden"}))).into_response() }
             if p.ends_with("/references") { Json(json!({"data": [{"citedPaper": s2_paper(100, REFS[0]), "contexts": [], "isInfluential": false}]})).into_response() }
-            else if p.ends_with("/citations") { Json(json!({"data": [{"citingPaper": s2_paper(200, "Follow-up study 0 on tracing compilers"), "contexts": ["We build on their <b>trace trees</b>."], "isInfluential": true}]})).into_response() }
+            else if p.ends_with("/citations") { Json(json!({"data": [{"citingPaper": s2_paper(200, "Follow-up study 0 on tracing compilers"), "contexts": ["We build on their <b>trace trees</b>."], "isInfluential": true},
+                {"citingPaper": s2_paper(201, "Follow-up study 1 on tracing compilers"), "contexts": ["Tracing helps loops [3].", "In contrast to their results, we could not reproduce the speedups on our machines."], "isInfluential": false}]})).into_response() }
             else { StatusCode::NOT_FOUND.into_response() }
         }))
-        .route("/recommendations/v1/papers/forpaper/{*p}", get(|| async { Json(json!({"recommendedPapers": [s2_paper(301, "Tracing the meta-level: a tracing JIT compiler")]})) }))
+        .route("/recommendations/v1/papers/forpaper/{*p}", get(|h: HeaderMap| async move {
+            if bad_s2_key(&h) { return (StatusCode::FORBIDDEN, Json(json!({"message": "Forbidden"}))).into_response() }
+            Json(json!({"recommendedPapers": [s2_paper(301, "Tracing the meta-level: a tracing JIT compiler")]})).into_response()
+        }))
         .route("/rss/search", get(|| async { r#"<rss><channel><item><title>Browsers get faster - Example Times</title><link>https://example.com/a</link><pubDate>Tue, 03 Mar 2026 08:00:00 GMT</pubDate><source url="x">Example Times</source></item></channel></rss>"# }))
         .route("/api/v1/search", get(|| async { StatusCode::BAD_REQUEST }))
+        .route("/repos/{o}/{r}", get(|Path((o, r)): Path<(String, String)>| async move {
+            if (o.as_str(), r.as_str()) != ("example", "tracer") { return StatusCode::NOT_FOUND.into_response() }
+            Json(json!({"full_name": "example/tracer", "size": 640, "stargazers_count": 1200, "archived": false, "pushed_at": "2026-11-02T00:00:00Z"})).into_response()
+        }))
         .route("/search/repositories", get(|| async { Json(json!({"items": [{"full_name": "example/tracer", "html_url": "https://github.com/example/tracer", "description": "A tracing JIT", "stargazers_count": 1200, "language": "Rust", "pushed_at": "2026-11-02T00:00:00Z"}]})) }))
         .route("/v1/messages", post(claude))
         .route("/files/paper.pdf", get(move || async move { ([("content-type", "application/pdf")], pdf) }))
@@ -185,7 +207,8 @@ fn sample_pdf() -> Vec<u8> {
           "We present a trace-based compilation technique for dynamic languages that finds hot loops.", "RQ1: How much faster do programs run with traces?",
           "This text is long enough to be read by the tool, because short files are treated as scans.", "Our approach records a loop and then compiles it. Type stability [1] matters here."],
         &["7. Evaluation", "We evaluate our implementation on the SunSpider benchmark suite of 26 programs.", "We compared our system with SquirrelFish and V8 as baselines on a MacBook Pro.",
-          "All reported numbers are averaged over 10 runs, and the mean speedup is 2.9x on this suite.", "10. Future Work", "We plan to support more ways of linking traces together in later versions.",
+          "All reported numbers are averaged over 10 runs, and the mean speedup is 2.9x on this suite.",
+          "The speedup over SquirrelFish was significant, t(25) = 2.20, p < .01, on this suite.", "Our code is available at https://github.com/example/tracer for anyone to use.", "10. Future Work", "We plan to support more ways of linking traces together in later versions.",
           "References", "[1] V. Bala, E. Duesterwald. Dynamo: A transparent dynamic optimization system. 2000.", "[2] Mozilla. Firefox web browser. http://www.mozilla.com."]])
 }
 
@@ -197,9 +220,9 @@ async fn start(port: u16) -> (String, tempfile::TempDir, Running, String) {
     let up = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(axum::serve(l, mock(up.clone(), sample_pdf())).into_future());
     let dir = tempfile::tempdir().unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_paperdesk"));
-    c.args(["--no-open", "--port", &port.to_string(), "--data-dir"]).arg(dir.path()).stdout(Stdio::null()).env("PAPERDESK_ALLOW_LOCAL", "1").env("NO_PROXY", "127.0.0.1");
-    for k in ["OPENALEX", "S2", "ARXIV_API", "ARXIV_WEB", "CROSSREF", "GOOGLE_NEWS", "HN", "GITHUB", "ANTHROPIC", "ZOTERO"] { c.env(format!("PAPERDESK_{k}_URL"), &up); }
+    let mut c = Command::new(env!("CARGO_BIN_EXE_papercow"));
+    c.args(["--no-open", "--port", &port.to_string(), "--data-dir"]).arg(dir.path()).stdout(Stdio::null()).env("PAPERCOW_ALLOW_LOCAL", "1").env("NO_PROXY", "127.0.0.1");
+    for k in ["OPENALEX", "S2", "ARXIV_API", "ARXIV_WEB", "CROSSREF", "GOOGLE_NEWS", "HN", "GITHUB", "GITLAB", "ZENODO", "HF", "OSF", "ANTHROPIC", "ZOTERO"] { c.env(format!("PAPERCOW_{k}_URL"), &up); }
     for k in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENALEX_API_KEY", "S2_API_KEY", "ZOTERO_API_KEY"] { c.env_remove(k); }
     let run = Running(c.spawn().unwrap());
     let base = format!("http://127.0.0.1:{port}/api");
@@ -208,7 +231,7 @@ async fn start(port: u16) -> (String, tempfile::TempDir, Running, String) {
 }
 fn client() -> reqwest::Client { reqwest::Client::builder().no_proxy().build().unwrap() }
 async fn g(u: String) -> Value { client().get(&u).send().await.unwrap().error_for_status().unwrap_or_else(|e| panic!("{e}")).json().await.unwrap() }
-async fn p(u: String, b: Value) -> (u16, Value) { let r = client().post(u).header("x-paperdesk", "1").json(&b).send().await.unwrap(); (r.status().as_u16(), r.json().await.unwrap()) }
+async fn p(u: String, b: Value) -> (u16, Value) { let r = client().post(u).header("x-papercow", "1").json(&b).send().await.unwrap(); (r.status().as_u16(), r.json().await.unwrap()) }
 
 #[tokio::test]
 async fn opens_a_doi_and_fills_every_panel() {
@@ -265,18 +288,91 @@ async fn opens_a_doi_and_fills_every_panel() {
     let sc = g(format!("{u}/score")).await;
     assert!((1.0..=100.0).contains(&sc["total"].as_f64().unwrap()));
 
+    assert_eq!(sc["retracted"], false, "a correction is not a retraction");
+
+    // Checks: notices from Crossref, recomputed statistics, and the code link.
+    let n = g(format!("{u}/notices")).await;
+    assert_eq!(n["notices"][0]["label"], "Correction");
+    assert_eq!(n["notices"][0]["date"], "2010-01-05");
+    assert_eq!(n["refs"].as_array().unwrap().len(), 1, "{n}");
+    assert_eq!(n["refs"][0]["work"]["title"], REFS[3]);
+    assert_eq!(n["refs"][0]["notices"][0]["kind"], "retraction");
+    assert_eq!(n["refs_checked"], 6);
+    let st = g(format!("{u}/stats")).await;
+    assert_eq!(st["tests"][0]["printed"], "t(25) = 2.20, p < .01");
+    assert_eq!(st["tests"][0]["verdict"], "inconsistent");
+    assert_eq!(st["tests"][0]["page"], 2);
+    let av = g(format!("{u}/availability")).await;
+    assert_eq!(av["links"][0]["url"], "https://github.com/example/tracer");
+    assert_eq!(av["links"][0]["status"], "ok", "{av}");
+    assert!(av["links"][0]["detail"].as_str().unwrap().contains("1200 stars"));
+    assert!(av["statements"][0]["text"].as_str().unwrap().contains("Our code is available"));
+
+    // How citing papers use it.
+    let sn = g(format!("{u}/stance")).await;
+    assert_eq!(sn["mode"], "rules");
+    assert_eq!(sn["counts"], json!({"supports": 0, "disputes": 1, "mentions": 1}));
+    assert_eq!(sn["items"][0]["title"], "Follow-up study 1 on tracing compilers");
+    assert!(sn["items"][0]["context"].as_str().unwrap().starts_with("In contrast"), "the deciding sentence is shown");
+    let c = g(format!("{u}/citations")).await;
+    assert_eq!(c["items"][0]["stance"], "mentions");
+    assert_eq!(c["items"][1]["stance"], "disputes");
+    let (st, _) = p(format!("{u}/stance"), json!({})).await;
+    assert_eq!(st, 400, "sorting with AI needs a model");
+
     let (_, ch) = p(format!("{u}/chat"), json!({"input": "Which benchmark suite was used?"})).await;
     assert_eq!(ch["meta"]["passages"][0]["page"], 2);
 
     let (st, _) = p(format!("{b}/open"), json!({"input": "10.9999/nothing"})).await;
     assert_eq!(st, 400);
+
+    // Across the library: two more papers, one citing the first and one building on the same references.
+    let id = paper["id"].as_i64().unwrap();
+    let meta = p(format!("{b}/open"), json!({"input": "10.5555/301"})).await.1["paper"]["id"].as_i64().unwrap();
+    let follow = p(format!("{b}/open"), json!({"input": "10.5555/200"})).await.1["paper"]["id"].as_i64().unwrap();
+
+    let s = g(format!("{b}/search?q=SunSpider%20benchmark")).await;
+    assert_eq!(s["items"].as_array().unwrap().len(), 1, "{s}");
+    assert_eq!(s["items"][0]["id"], id);
+    assert_eq!(s["items"][0]["hits"][0]["page"], 2);
+    assert!(s["items"][0]["hits"][0]["snippet"].as_str().unwrap().contains("\u{2}SunSpider\u{3}"), "matched words are marked");
+    let s = g(format!("{b}/search?q=%22meta-level%22")).await;
+    assert_eq!((s["items"][0]["id"].as_i64(), s["items"][0]["in_details"].as_bool()), (Some(meta), Some(true)), "titles are searched too");
+    let s = g(format!("{b}/search?q=SunSpider%20zebra")).await;
+    assert_eq!(s["mode"], "any", "falls back to some of the words");
+    assert_eq!(client().get(format!("{b}/search?q=%20")).send().await.unwrap().status(), 400);
+
+    let c = g(format!("{b}/compare?ids={id},{meta}")).await;
+    assert_eq!(c["papers"].as_array().unwrap().len(), 2);
+    assert_eq!(c["papers"][0]["mode"], "rules");
+    assert_eq!(c["papers"][0]["facts"]["inconsistent"], 1);
+    assert_eq!(c["papers"][0]["facts"]["links"][0]["kind"], "GitHub repository");
+    assert_eq!(c["papers"][1]["has_text"], false);
+    assert_eq!(client().get(format!("{b}/compare?ids=1,2,3,4,5,6,7,8,9")).send().await.unwrap().status(), 400);
+
+    let (st, a) = p(format!("{b}/ask"), json!({"ids": [id, meta], "input": "Which benchmark suite was used?"})).await;
+    assert_eq!(st, 200, "{a}");
+    assert_eq!(a["meta"]["mode"], "passages");
+    assert_eq!((a["meta"]["passages"][0]["tag"].as_str(), a["meta"]["passages"][0]["page"].as_u64()), (Some("P1"), Some(2)));
+    assert_eq!(a["meta"]["skipped"][0], "Tracing the meta-level: a tracing JIT compiler", "papers without text are left out");
+    assert_eq!(p(format!("{b}/ask"), json!({"ids": [meta], "input": "Why?"})).await.0, 400);
+
+    let m = g(format!("{b}/map")).await;
+    assert_eq!(m["nodes"].as_array().unwrap().len(), 3, "{m}");
+    assert_eq!(m["groups"][0]["size"], 3, "linked by a citation and by shared references: {m}");
+    let node = |pid: i64| m["nodes"].as_array().unwrap().iter().position(|n| n["id"] == pid).unwrap();
+    assert!(m["edges"].as_array().unwrap().iter().any(|e| e["cites"] == true && e["from"] == node(follow) && e["to"] == node(id)), "the newer paper cites the older");
+    assert_eq!(m["nodes"][node(id)]["cited_in"], 1);
+    assert_eq!(m["missing"][0]["work"]["title"], REFS[0], "cited by all three, but not in the library");
+    assert_eq!(m["missing"][0]["by"].as_array().unwrap().len(), 3);
+    assert_eq!(m["missing"].as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]
 async fn ai_answers_are_checked_against_the_pdf() {
     let (b, d, _r, _) = start(7492).await;
     let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(sample_pdf()).file_name("x.pdf"));
-    let v: Value = client().post(format!("{b}/upload")).header("x-paperdesk", "1").multipart(form).send().await.unwrap().json().await.unwrap();
+    let v: Value = client().post(format!("{b}/upload")).header("x-papercow", "1").multipart(form).send().await.unwrap().json().await.unwrap();
     assert_eq!(v["paper"]["matched"], true, "an uploaded PDF is recognised by its title: {v}");
     let u = format!("{b}/papers/{}", v["paper"]["id"]);
 
@@ -294,12 +390,27 @@ async fn ai_answers_are_checked_against_the_pdf() {
     assert_eq!(m["sections"]["methodology"][0]["page"], 1);
     assert!(m["sections"]["methodology"][1]["page"].is_null(), "an invented quote has no page");
 
-    let t = client().post(format!("{u}/chat")).header("x-paperdesk", "1").json(&json!({"input": "How?"})).send().await.unwrap().text().await.unwrap();
+    let t = client().post(format!("{u}/chat")).header("x-papercow", "1").json(&json!({"input": "How?"})).send().await.unwrap().text().await.unwrap();
     let done = t.split("event: done\ndata: ").nth(1).unwrap_or_else(|| panic!("{t}"));
     let meta: Value = serde_json::from_str(done.lines().next().unwrap()).unwrap();
     assert_eq!(meta["quotes"][0]["page"], 1);
     assert!(meta["quotes"][1]["page"].is_null());
     assert_eq!(g(format!("{u}/chat")).await["messages"].as_array().unwrap().len(), 2);
+
+    let id = v["paper"]["id"].as_i64().unwrap();
+    let t = client().post(format!("{b}/ask")).header("x-papercow", "1").json(&json!({"ids": [id], "input": "How?", "history": [["user", "Hi"], ["assistant", "Hello"]]})).send().await.unwrap().text().await.unwrap();
+    let done = t.split("event: done\ndata: ").nth(1).unwrap_or_else(|| panic!("{t}"));
+    let meta: Value = serde_json::from_str(done.lines().next().unwrap()).unwrap();
+    assert_eq!((meta["quotes"][0]["tag"].as_str(), meta["quotes"][0]["page"].as_u64()), (Some("P1"), Some(1)), "{meta}");
+    assert!(meta["quotes"][1]["page"].is_null());
+    assert_eq!(meta["papers"][0]["whole"], true);
+
+    let (st, sn) = p(format!("{u}/stance"), json!({})).await;
+    assert_eq!(st, 200, "{sn}");
+    assert_eq!(sn["mode"], "ai");
+    assert_eq!(sn["counts"]["supports"], 1, "the model's answer is used: {sn}");
+    assert_eq!(sn["counts"]["disputes"], 1, "papers the model skipped keep the rules' answer");
+    assert_eq!(g(format!("{u}/stance")).await["mode"], "ai", "the sorting is kept");
 
     let (st, e) = p(format!("{b}/settings"), json!({"anthropic_key": "wrong"})).await;
     assert_eq!(st, 200, "{e}");
@@ -326,7 +437,7 @@ async fn brings_in_a_zotero_collection() {
     let (_, s) = p(format!("{b}/settings"), json!({"zotero_collection": "COLL0001", "zotero_collection_name": "Tracing"})).await;
     assert_eq!(s["zotero"]["collection_name"], "Tracing");
 
-    let sync = || async { client().post(format!("{b}/zotero/sync")).header("x-paperdesk", "1").send().await.unwrap().text().await.unwrap() };
+    let sync = || async { client().post(format!("{b}/zotero/sync")).header("x-papercow", "1").send().await.unwrap().text().await.unwrap() };
     let done = |t: &str| -> Value { serde_json::from_str(t.split("event: done\ndata: ").nth(1).unwrap_or_else(|| panic!("{t}")).lines().next().unwrap()).unwrap() };
     let t = sync().await;
     assert!(t.contains("event: item"), "{t}");
@@ -359,6 +470,31 @@ async fn brings_in_a_zotero_collection() {
     let (_, s) = p(format!("{b}/settings"), json!({"zotero_mode": "local"})).await;
     assert_eq!(s["zotero"]["collection"], "", "another account forgets the old collection");
     assert_eq!(s["zotero"]["group"], "");
+}
+
+#[tokio::test]
+async fn a_refused_semantic_scholar_key_is_set_aside() {
+    let (b, _d, _r, _) = start(7495).await;
+    let (_, s) = p(format!("{b}/settings"), json!({"s2_key": "revoked"})).await;
+    assert_eq!(s["s2_key_refused"], false, "not known until it is tried");
+    let (_, v) = p(format!("{b}/open"), json!({"input": "10.1145/1542476.1542528"})).await;
+    let u = format!("{b}/papers/{}", v["paper"]["id"]);
+
+    let sim = g(format!("{u}/similar")).await;
+    assert_eq!(sim["items"][0]["title"], "Tracing the meta-level: a tracing JIT compiler", "asked again without the key: {sim}");
+    let w = sim["warnings"].as_array().unwrap();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].as_str().unwrap().contains("didn't accept your API key"));
+    assert_eq!(g(format!("{u}/citations")).await["items"][0]["context"], "We build on their trace trees.");
+    assert_eq!(g(format!("{b}/settings")).await["s2_key_refused"], true);
+
+    // A new key is tried afresh; removing it drops the warning.
+    let (_, s) = p(format!("{b}/settings"), json!({"s2_key": "fresh"})).await;
+    assert_eq!(s["s2_key_refused"], false);
+    let (_, s) = p(format!("{b}/settings"), json!({"s2_key": "revoked"})).await;
+    assert_eq!(s["s2_key_refused"], false);
+    let (_, s) = p(format!("{b}/settings"), json!({"s2_key": ""})).await;
+    assert_eq!(s["s2_key_refused"], false);
 }
 
 #[tokio::test]

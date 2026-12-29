@@ -112,6 +112,10 @@ pub struct Endpoints {
     pub google_news: String,
     pub hn: String,
     pub github: String,
+    pub gitlab: String,
+    pub zenodo: String,
+    pub huggingface: String,
+    pub osf: String,
     pub anthropic: String,
     pub zotero: String,
     pub zotero_local: String,
@@ -120,7 +124,7 @@ pub struct Endpoints {
 impl Endpoints {
     pub fn from_env() -> Self {
         let get = |k: &str, d: &str| {
-            std::env::var(format!("PAPERDESK_{k}_URL")).unwrap_or_else(|_| d.to_string())
+            std::env::var(format!("PAPERCOW_{k}_URL")).unwrap_or_else(|_| d.to_string())
         };
         Self {
             openalex: get("OPENALEX", "https://api.openalex.org"),
@@ -131,6 +135,10 @@ impl Endpoints {
             google_news: get("GOOGLE_NEWS", "https://news.google.com"),
             hn: get("HN", "https://hn.algolia.com"),
             github: get("GITHUB", "https://api.github.com"),
+            gitlab: get("GITLAB", "https://gitlab.com"),
+            zenodo: get("ZENODO", "https://zenodo.org"),
+            huggingface: get("HF", "https://huggingface.co"),
+            osf: get("OSF", "https://api.osf.io"),
             anthropic: get("ANTHROPIC", "https://api.anthropic.com"),
             zotero: get("ZOTERO", "https://api.zotero.org"),
             // 127.0.0.1, not localhost: Zotero listens on IPv4 only.

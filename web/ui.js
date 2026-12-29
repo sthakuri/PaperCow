@@ -22,10 +22,10 @@ export async function api(path, body, method) {
   try {
     r = await fetch("/api" + path, {
       method: method || (body ? "POST" : "GET"),
-      headers: { "x-paperdesk": "1", ...(body && !form ? { "content-type": "application/json" } : {}) },
+      headers: { "x-papercow": "1", ...(body && !form ? { "content-type": "application/json" } : {}) },
       body: body ? (form ? body : JSON.stringify(body)) : undefined,
     });
-  } catch { throw new Error("PaperDesk is not running. Start it again, then reload this page."); }
+  } catch { throw new Error("PaperCow is not running. Start it again, then reload this page."); }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || (r.status === 413 ? "That file is larger than 100 MB" : `Something went wrong (${r.status})`));
   return d;
@@ -38,6 +38,8 @@ export const year = (w) => w.year || "";
 export const openKey = (w) => w.doi || (w.arxiv && "arXiv:" + w.arxiv) || w.id || w.s2_id || w.title;
 export const pageChip = (page, quote) => el("button", { class: "pg", title: "Show this in the paper", onclick: () => toPage(page, quote) }, `p. ${page}`);
 
+export const STANCE = { supports: "Backs it up", disputes: "Pushes back", mentions: "Only mentions it" };
+
 /** One paper in a list. */
 export function work(w, { open, pick, author, ref } = {}) {
   const shown = w.authors.slice(0, 4);
@@ -47,6 +49,7 @@ export function work(w, { open, pick, author, ref } = {}) {
     el("span", { class: "small soft" }, [w.venue, w.year, w.cited_by != null && plural(w.cited_by, "citation"), w.influential && "relies on this paper heavily"].filter(Boolean).join(", "),
       w.retracted && el("strong", { class: "nof" }, " Retracted")),
     w.reasons?.length > 0 && el("span", { class: "why" }, [...new Set(w.reasons)].join("; ")),
+    w.stance && w.stance !== "mentions" && el("span", { class: "small" }, el("span", { class: "tag " + w.stance }, STANCE[w.stance]), w.stance_why && " " + w.stance_why),
     w.context && el("blockquote", { title: "How it mentions this paper" }, w.context.length > 320 ? w.context.slice(0, 320) + "…" : w.context),
     safeUrl(w.landing) && el("span", { class: "small" }, el("a", { href: w.landing, target: "_blank", rel: "noopener noreferrer" }, w.doi ? "DOI page" : "Website"), safeUrl(w.pdf_urls?.[0]) && [", ", el("a", { href: w.pdf_urls[0], target: "_blank", rel: "noopener noreferrer" }, "free PDF")]));
 }

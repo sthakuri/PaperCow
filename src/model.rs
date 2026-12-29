@@ -54,6 +54,12 @@ pub struct Work {
     /// How this entry relates to the open paper, filled in by list endpoints.
     pub reasons: Vec<String>,
     pub context: String,
+    /// Every sentence in which a citing paper mentions this one. Not stored.
+    #[serde(skip)]
+    pub contexts: Vec<String>,
+    /// For a citing paper: "supports", "disputes" or "mentions", and why.
+    pub stance: String,
+    pub stance_why: String,
     pub influential: bool,
     pub ref_no: Option<u32>,
 }
@@ -123,6 +129,7 @@ pub fn merge(list: &mut Vec<Work>, more: Vec<Work>) {
                 if x.doi.is_empty() { x.doi = w.doi }
                 if x.arxiv.is_empty() { x.arxiv = w.arxiv }
                 if x.context.is_empty() { x.context = w.context }
+                if x.contexts.is_empty() { x.contexts = w.contexts }
                 if x.abstract_text.is_empty() { x.abstract_text = w.abstract_text }
                 x.influential |= w.influential;
             }

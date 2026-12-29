@@ -38,7 +38,7 @@ export async function renderChat(box) {
     down();
     let text = "", meta = null;
     try {
-      const r = await fetch(`/api/papers/${id}/chat`, { method: "POST", headers: { "x-paperdesk": "1", "content-type": "application/json" }, body: JSON.stringify({ input: q }) });
+      const r = await fetch(`/api/papers/${id}/chat`, { method: "POST", headers: { "x-papercow": "1", "content-type": "application/json" }, body: JSON.stringify({ input: q }) });
       if (!r.headers.get("content-type")?.startsWith("text/event-stream")) {
         const j = await r.json();
         if (!r.ok) throw new Error(j.error);
@@ -93,12 +93,26 @@ function draw(n, { role, text, meta }) {
   if (meta.whole === false) n.append(el("p", { class: "small soft" }, "The paper is longer than the model’s text limit, so this answer used the best-matching parts."));
 }
 
-/** Small, safe Markdown: headings, lists, bold, code, and [p. 4] page links. */
-function markdown(t) {
+/** Small, safe Markdown: headings, lists, bold, code, and [p. 4] page links.
+ *  With `cite`, citations of several papers such as [P1, p. 4; P2, p. 7] become links too. */
+export function markdown(t, cite) {
+  const inline = (x) => inlineMd(x, cite);
   const out = [];
   let list = null, para = [];
   const flush = () => { if (para.length) out.push(el("p", {}, inline(para.join(" ")))); para = []; };
+  let table = null;
+  const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
   for (const line of t.split("\n")) {
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      flush();
+      list = null;
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue; // the line under the header
+      if (!table) out.push(el("div", { class: "tbl" }, (table = el("table", {}))));
+      const head = !table.rows.length;
+      table.append(el("tr", {}, cells(line).map((c) => el(head ? "th" : "td", {}, inline(c)))));
+      continue;
+    }
+    table = null;
     const h = line.match(/^#{1,4}\s+(.*)/), b = line.match(/^\s*(?:[-*•]|(\d+)[.)])\s+(.*)/);
     if (b) {
       flush();
@@ -115,14 +129,21 @@ function markdown(t) {
   flush();
   return out;
 }
-function inline(t) {
-  const out = [], re = /\*\*(.+?)\*\*|`([^`]+)`|\[(pp?\.\s*\d+[^\]]*)\]/g;
+function inlineMd(t, cite) {
+  const out = [], re = /\*\*(.+?)\*\*|`([^`]+)`|\[(pp?\.\s*\d+[^\]]*)\]|\[(P\d+\b[^\]]*)\]/g;
   let at = 0;
   for (const m of t.matchAll(re)) {
     out.push(t.slice(at, m.index));
-    if (m[1]) out.push(el("strong", {}, inline(m[1])));
+    if (m[1]) out.push(el("strong", {}, inlineMd(m[1], cite)));
     else if (m[2]) out.push(el("code", {}, m[2]));
-    else out.push(...[...m[3].matchAll(/\d+/g)].flatMap((x, i) => [i > 0 && " ", pageChip(+x[0])]).filter(Boolean));
+    else if (m[3]) out.push(...[...m[3].matchAll(/\d+/g)].flatMap((x, i) => [i > 0 && " ", pageChip(+x[0])]).filter(Boolean));
+    else if (!cite) out.push(m[0]);
+    else {
+      // "P1, p. 4; P2, pp. 7–8" -> one link per paper and page
+      const parts = m[4].split(/;\s*/).map((p) => p.match(/^P(\d+)\b(?:[,:]?\s*pp?\.\s*([\d\s,–-]+))?/)).filter(Boolean);
+      const chips = parts.flatMap((p) => { const pages = (p[2] || "").match(/\d+/g) || [null]; return pages.map((pg) => cite("P" + p[1], pg && +pg)); }).filter(Boolean);
+      out.push(...(chips.length ? chips.flatMap((c, i) => [i > 0 && " ", c]).filter(Boolean) : [m[0]]));
+    }
     at = m.index + m[0].length;
   }
   out.push(t.slice(at));

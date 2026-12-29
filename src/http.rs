@@ -33,7 +33,7 @@ pub struct Req<'a> {
 impl Http {
     pub fn new(db: Arc<Mutex<Connection>>) -> Result<Self> {
         let client = reqwest::Client::builder()
-            .user_agent(concat!("paperdesk/", env!("CARGO_PKG_VERSION"), " (local research reader)"))
+            .user_agent(concat!("papercow/", env!("CARGO_PKG_VERSION"), " (local research reader; +https://papercow.org)"))
             .connect_timeout(Duration::from_secs(10))
             .build()?;
         Ok(Self { client, db, pace: Default::default() })
@@ -113,6 +113,45 @@ impl Http {
         }
     }
 
+    /// GET for checking that a link leads somewhere: every status is an answer,
+    /// not an error. Returns (status, body); the body only when `keep_body` and
+    /// the request succeeded. Cached, except for answers that may change soon.
+    pub async fn look(&self, service: &str, url: &str, ttl: u64, keep_body: bool) -> Result<(u16, String)> {
+        let key = format!("look:{url}");
+        {
+            let db = self.db.lock().unwrap();
+            let hit: Option<Option<String>> = db.query_row(
+                "SELECT body FROM http_cache WHERE url=?1 AND fetched_at>?2",
+                params![key, now() - ttl as i64], |x| x.get(0)).optional()?;
+            if let Some((st, body)) = hit.flatten().as_deref().and_then(|b| b.split_once('\n'))
+                && let Ok(st) = st.parse() { return Ok((st, body.to_string())) }
+        }
+        let gate = self.pace.lock().unwrap().entry(service.to_string()).or_default().clone();
+        let mut last_err = format!("Could not reach {}", host(url));
+        for attempt in 0..2u32 {
+            {
+                let mut last = gate.lock().await;
+                if let Some(t) = *last { tokio::time::sleep_until(t + Duration::from_millis(300)).await }
+                *last = Some(Instant::now());
+            }
+            let q = self.client.get(url).timeout(Duration::from_secs(20)).header("accept", "application/json, text/html;q=0.9, */*;q=0.5");
+            match q.send().await {
+                Ok(r) => {
+                    let st = r.status().as_u16();
+                    let body = if keep_body && r.status().is_success() { r.text().await.unwrap_or_default() } else { String::new() };
+                    // Rate limits, refusals and server trouble may be gone tomorrow.
+                    if !(st == 403 || st == 429 || st >= 500) { self.store(&key, Some(&format!("{st}\n{body}")))? }
+                    return Ok((st, body));
+                }
+                Err(e) => {
+                    if e.is_timeout() { last_err = format!("{} did not answer in time", host(url)) }
+                    tokio::time::sleep(Duration::from_millis(500 << attempt)).await;
+                }
+            }
+        }
+        Err(anyhow!(last_err))
+    }
+
     fn store(&self, url: &str, body: Option<&str>) -> Result<()> {
         self.db.lock().unwrap().execute(
             "INSERT OR REPLACE INTO http_cache(url,body,fetched_at) VALUES(?1,?2,?3)",
@@ -146,7 +185,7 @@ pub fn host(u: &str) -> String {
 pub fn check_public(u: &str) -> Result<()> {
     let u = url::Url::parse(u).map_err(|_| anyhow!("that is not a valid link"))?;
     if !matches!(u.scheme(), "http" | "https") { bail!("only http and https links can be opened") }
-    if std::env::var("PAPERDESK_ALLOW_LOCAL").is_ok() { return Ok(()) } // tests
+    if std::env::var("PAPERCOW_ALLOW_LOCAL").is_ok() { return Ok(()) } // tests
     let bad = match u.host() {
         Some(url::Host::Ipv4(a)) => a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified(),
         Some(url::Host::Ipv6(a)) => a.is_loopback() || a.is_unspecified() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80,

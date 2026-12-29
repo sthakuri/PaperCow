@@ -1,6 +1,12 @@
-# PaperDesk
+# PaperCow
 
-A research-paper reader written in Rust. It runs on your own computer and opens in your browser: the PDF on the right, everything around the paper on the left.
+**Read, check and chat with research papers, privately on your own computer.** Free and open source.
+
+Website: [papercow.org](https://papercow.org)
+
+A research-paper reader written in Rust: the PDF on the right, everything around the paper on the left. On Windows it opens in its own window; on macOS and Linux, in your browser.
+
+> **Used PaperDesk before?** PaperCow is the same app under a new name. The first time it starts, it moves your library (papers, PDFs, chats and settings) from the old `paperdesk` folder to the new `papercow` folder. If the old app is still open, it keeps using the old folder until next time.
 
 ## Start
 
@@ -16,9 +22,15 @@ The first build takes several minutes. To open a paper straight away:
 cargo run --release -- 10.1109/tse.2025.3641486
 ```
 
-To install it as a command: `cargo install --path .`, then run `paperdesk`.
+To install it as a command: `cargo install --path .`, then run `papercow`.
 
-Options: `--port 8000`, `--data-dir ./my-library`, `--no-open`.
+Options: `--port 8000`, `--data-dir ./my-library`, `--no-open` (only run the server), `--browser` (Windows: use your browser instead of the window).
+
+### Windows
+
+PaperCow opens as a desktop app with its own window and icon; closing the window quits it. The program is a single file: `target\release\papercow.exe` after `cargo build --release`, or `%USERPROFILE%\.cargo\bin\papercow.exe` after `cargo install`. Pin it to the taskbar or make a shortcut to it like any other program.
+
+The window uses Microsoft Edge WebView2, which comes with Windows 11 and current Windows 10. If it is missing, PaperCow says so; install it from [Microsoft](https://go.microsoft.com/fwlink/p/?LinkId=2124703) or start with `--browser`. Links to other sites open in your usual browser.
 
 ## Set up (optional, in Settings)
 
@@ -42,7 +54,17 @@ In Settings, under Zotero, connect one of two ways:
 
 Then, in your library, choose **Link a Zotero collection**. Pick the library first: My Library, or one of your group libraries. If your groups can't be listed, choose "Another group, by its ID" and type the number from the group's address on zotero.org (zotero.org/groups/1234567). With the web library, the API key must be allowed to read that group. Pick the collection next. Its papers come in right away; press **Sync now** to bring in ones added since. Each item is looked up by its DOI, then arXiv ID, then link, then title. The PDF saved in Zotero is used when there is one, otherwise a free copy. A PDF on its own in the collection is read and matched like an upload.
 
-PaperDesk only reads from Zotero; it never changes your Zotero library. Items it cannot find are listed after the sync and tried again next time. A paper you remove from PaperDesk is not brought back by a later sync.
+PaperCow only reads from Zotero; it never changes your Zotero library. Items it cannot find are listed after the sync and tried again next time. A paper you remove from PaperCow is not brought back by a later sync.
+
+## Working across your library
+
+On the library page:
+
+- **Search** finds words or a "quoted phrase" in the full text of every paper with a PDF, and in the titles, authors and abstracts of all of them. Each match links to its page.
+- **Tick papers** to work with several at once (up to eight):
+  - **Compare** puts their method side by side: research questions, data, test setup, validation, results, limitations, plus the statistics check and code links. "Read with AI" fills in the papers that were only read by rules. "Copy as Markdown" gives the table for your notes.
+  - **Ask these papers** asks them one question together. Answers cite paper and page, like [P2, p. 5], and quotes are checked against the PDFs. Without an AI model you get the best-matching passages. Nothing is saved.
+- **Map of your library** draws how your papers connect: who cites whom, groups of papers that build on the same work, and the papers several of yours cite that aren't in your library yet. The groups are also listed below the map.
 
 ## What each panel does
 
@@ -52,8 +74,9 @@ PaperDesk only reads from Zotero; it never changes your Zotero library. Items it
 | Chat | Answers with page links; quotes checked against the PDF | Your AI model. Without one: best-matching passages |
 | Method | Research questions, method, data, test setup, validation, results, limits, future work | Your AI model, or built-in rules |
 | Score | 12 checks with visible reasons and weights you can change | Rules in `src/score.rs`, no AI |
+| Checks | Retractions, corrections and expressions of concern, for the paper and the papers it cites; p-values recomputed from the reported tests, and impossible means (GRIM); code and data statements, and whether the links still work | Crossref (with Retraction Watch), OpenAlex; rules in `src/statcheck.rs`, no AI; GitHub, GitLab, Zenodo, OSF, Hugging Face |
 | References | Everything it cites, tied to the numbers in the PDF | OpenAlex, Semantic Scholar, the PDF |
-| Cited by | Papers citing it, often with the sentence that mentions it | OpenAlex, Semantic Scholar |
+| Cited by | Papers citing it, often with the sentence that mentions it, sorted into those that back it up, push back, or only mention it | OpenAlex, Semantic Scholar; word rules, or your AI model |
 | Similar | Related papers and why each is listed | Shared references, Semantic Scholar, OpenAlex |
 | People | Authors, their other papers, and others working on the topic | OpenAlex |
 | Timeline | Received, posted and published dates, key citing papers, citations by year | arXiv, Crossref, OpenAlex |
@@ -67,23 +90,36 @@ PaperDesk only reads from Zotero; it never changes your Zotero library. Items it
 - **A checked quote proves the words are in the PDF.** It does not prove the AI understood them.
 - **Some publishers block downloads.** Save the PDF yourself and add it; everything else still works.
 - **Scanned PDFs** can be read on screen, but chat and method need real text.
+- **The statistics check reads only results written out in the text**, in the usual form such as `t(28) = 2.20, p = .04`. Tables are not read. A mismatch is often a typo. The GRIM check only applies to whole-number data, such as answers to a single question.
+- **Notices are only as complete as Crossref.** A retraction the publisher never registered, and Retraction Watch hasn't recorded, won't show up.
+- **Sorting citations by word rules is rough.** It misses most disagreement and can't always tell which paper a sentence is about. "Sort with AI" does better, but read the sentence before relying on it.
+- **A working link isn't proof the code or data are complete.** Open the repository to see what is there.
+- **The map only knows papers matched to a published record**, and draws its groups from citations and shared references, not from what the papers say.
+- **Asking several papers at once sends less of each**: the text limit in Settings is shared between them, so long papers are cut down to the parts that match the question.
 - **Author profiles** are built automatically by OpenAlex and sometimes mix up people with the same name.
 
 ## Privacy
 
-The library, PDFs, chats and keys stay in one folder on your computer (shown in Settings). The server accepts connections from this computer only. Paper titles, IDs and topics go to the services above. With the Zotero web library, your Zotero key goes only to zotero.org. The paper's text goes only to the AI provider you choose, and only when you chat or press "Read with AI".
+The library, PDFs, chats and keys stay in one folder on your computer (shown in Settings; on Windows, `%APPDATA%\papercow\data`). The server accepts connections from this computer only. Paper titles, IDs and topics go to the services above. The Checks tab visits the code and data links printed in the paper, and asks Crossref about the DOIs of its references. With the Zotero web library, your Zotero key goes only to zotero.org. The paper's text goes only to the AI provider you choose, and only when you chat or press "Read with AI".
 
 ## Code map
 
 ```
 src/main.rs       server and routes
+src/desktop.rs    the Windows window (WebView2)
 src/papers.rs     opening papers: ID, link, title or upload
 src/insight.rs    what each panel shows
 src/textscan.rs   headings, sentences, reference list, quote checking
 src/score.rs      the quality score
+src/statcheck.rs  p-values recomputed from reported tests, and the GRIM test
+src/availability.rs  code and data statements, and checking their links
+src/stance.rs     whether citing papers back a paper up or push back
+src/library.rs    across the library: search, compare, asking several papers, the map
 src/llm.rs        Claude and OpenAI-style models
 src/sources/      one file per outside service
 web/              the interface (no build step, packed into the program)
+web/across.js     the library pages: search, compare, ask, map
+assets/           the Windows program icon
 tests/e2e.rs      full run against stand-in services
 ```
 
@@ -91,4 +127,4 @@ tests/e2e.rs      full run against stand-in services
 
 ## Licenses
 
-PaperDesk: MIT. Bundled: [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0) and Atkinson Hyperlegible Next (SIL Open Font License); see `web/vendor`.
+PaperCow: MIT. Bundled: [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0) and Atkinson Hyperlegible Next (SIL Open Font License); see `web/vendor`.

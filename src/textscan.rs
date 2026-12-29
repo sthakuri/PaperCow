@@ -47,6 +47,14 @@ fn refs_start(pages: &[String]) -> Option<(usize, usize)> {
     })
 }
 
+/// The pages before the reference list, the page it starts on cut short.
+pub fn body(pages: &[String]) -> Vec<String> {
+    let Some((p, l)) = refs_start(pages) else { return pages.to_vec() };
+    let mut out = pages[..p].to_vec();
+    out.push(pages[p].lines().take(l).collect::<Vec<_>>().join("\n"));
+    out
+}
+
 pub fn sentences(pages: &[String]) -> Vec<Sentence> {
     let end = refs_start(pages);
     let (mut out, mut head) = (vec![], String::new());

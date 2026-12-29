@@ -1,16 +1,26 @@
-//! PaperDesk: a research-paper reader that runs on your own computer.
+//! PaperCow: a research-paper reader that runs on your own computer.
+//! On Windows it opens in its own window; elsewhere, in the browser.
 
+// A window program on Windows, so no console appears next to it.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod availability;
 mod config;
 mod db;
+#[cfg(windows)]
+mod desktop;
 mod http;
 mod ids;
 mod insight;
+mod library;
 mod llm;
 mod model;
 mod papers;
 mod pdf;
 mod score;
 mod sources;
+mod stance;
+mod statcheck;
 mod textscan;
 
 use anyhow::{Context, anyhow};
@@ -40,9 +50,12 @@ struct Args {
     /// Folder for the library, PDFs and settings
     #[arg(long)]
     data_dir: Option<PathBuf>,
-    /// Don't open the browser
+    /// Don't open a window or the browser; only run the server
     #[arg(long)]
     no_open: bool,
+    /// Open in your web browser instead of the PaperCow window (Windows)
+    #[arg(long)]
+    browser: bool,
 }
 
 pub struct Inner {
@@ -53,6 +66,8 @@ pub struct Inner {
     dir: PathBuf,
     /// One Zotero sync at a time.
     syncing: AtomicBool,
+    /// Semantic Scholar turned the saved key down; requests go without it until the key changes.
+    pub s2_key_refused: AtomicBool,
 }
 pub type App = Arc<Inner>;
 
@@ -73,32 +88,74 @@ impl IntoResponse for Fail {
 }
 type Out<T = Json<Value>> = Result<T, Fail>;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() {
+    #[cfg(windows)]
+    desktop::attach_console();
+    if let Err(e) = run() {
+        eprintln!("{e:#}");
+        #[cfg(windows)]
+        desktop::alert(&format!("{e:#}"));
+        std::process::exit(1);
+    }
+}
+
+fn run() -> anyhow::Result<()> {
     let args = Args::parse();
+    let window = cfg!(windows) && !args.browser && !args.no_open;
     let dir = match args.data_dir {
         Some(d) => d,
-        None => directories::ProjectDirs::from("", "", "paperdesk").context("no home folder found; pass --data-dir")?.data_dir().to_path_buf(),
+        None => {
+            let place = |name| directories::ProjectDirs::from("", "", name).map(|d| d.data_dir().to_path_buf());
+            let dir = place("papercow").context("no home folder found; pass --data-dir")?;
+            match place("paperdesk") { Some(old) => carry_over(&old, &dir), None => dir }
+        }
     };
     std::fs::create_dir_all(dir.join("pdf"))?;
     let conn = Arc::new(Mutex::new(db::open(&dir)?));
     let app: App = Arc::new(Inner {
         http: http::Http::new(conn.clone())?, db: conn, eps: Endpoints::from_env(),
-        settings: RwLock::new(Settings::load(&dir)?), dir: dir.clone(), syncing: AtomicBool::new(false),
+        settings: RwLock::new(Settings::load(&dir)?), dir: dir.clone(), syncing: AtomicBool::new(false), s2_key_refused: AtomicBool::new(false),
     });
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await
-        .with_context(|| format!("port {} is taken; try --port {}", args.port, args.port.wrapping_add(1)))?;
+    let rt = tokio::runtime::Runtime::new()?;
+    let listener = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", args.port)))
+        .with_context(|| format!("Port {} is taken, perhaps by PaperCow already running. Close it, or start with --port {}.", args.port, args.port.wrapping_add(1)))?;
     let mut url = format!("http://127.0.0.1:{}/", listener.local_addr()?.port());
-    println!("PaperDesk is running at {url}\nLibrary: {}\nPress Ctrl+C to stop.", dir.display());
+    let stop = if window { "Close the window to stop." } else { "Press Ctrl+C to stop." };
+    println!("PaperCow is running at {url}\nLibrary: {}\n{stop}", dir.display());
     if let Some(p) = args.paper { url += &format!("#open={}", urlencoding::encode(&p)) }
+    let server = axum::serve(listener, router(app));
+    if window {
+        let task = rt.spawn(server.into_future());
+        #[cfg(windows)]
+        desktop::show(&url, &dir)?;
+        task.abort();
+        return Ok(());
+    }
     if !args.no_open { let _ = open::that_detached(&url); }
-    axum::serve(listener, router(app)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await?;
+    rt.block_on(server.with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).into_future())?;
     Ok(())
+}
+
+/// The app was called PaperDesk before. Move a library kept under that name
+/// to the new folder, once. If it can't be moved (for example, the old app is
+/// still open), keep using it where it is.
+fn carry_over(old: &std::path::Path, new: &std::path::Path) -> PathBuf {
+    if new.exists() || !old.join("library.db").exists() { return new.to_path_buf() }
+    let moved = new.parent().is_none_or(|p| std::fs::create_dir_all(p).is_ok()) && std::fs::rename(old, new).is_ok();
+    if !moved { return old.to_path_buf() }
+    println!("Moved your library from {} to {}", old.display(), new.display());
+    // Tidy the old app's now-empty folder (Windows: %APPDATA%\paperdesk). Only an empty folder is removed.
+    if let Some(p) = old.parent().filter(|p| p.file_name().is_some_and(|n| n == "paperdesk")) { let _ = std::fs::remove_dir(p); }
+    new.to_path_buf()
 }
 
 fn router(app: App) -> Router {
     Router::new()
         .route("/api/library", get(library))
+        .route("/api/search", get(search_all))
+        .route("/api/compare", get(compare))
+        .route("/api/ask", post(ask))
+        .route("/api/map", get(map))
         .route("/api/open", post(open_paper))
         .route("/api/upload", post(upload))
         .route("/api/papers/{id}", get(paper).delete(remove))
@@ -116,6 +173,10 @@ fn router(app: App) -> Router {
         .route("/api/papers/{id}/timeline", get(timeline))
         .route("/api/papers/{id}/method", get(method).post(method_ai))
         .route("/api/papers/{id}/score", get(score_of))
+        .route("/api/papers/{id}/notices", get(notices))
+        .route("/api/papers/{id}/stats", get(stats))
+        .route("/api/papers/{id}/availability", get(availability))
+        .route("/api/papers/{id}/stance", get(stance_of).post(stance_ai))
         .route("/api/papers/{id}/chat", get(chat_log).post(chat).delete(chat_clear))
         .route("/api/authors/{id}", get(author))
         .route("/api/settings", get(settings).post(save_settings))
@@ -136,7 +197,7 @@ async fn guard(req: Request, next: Next) -> Response {
     let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
     let name = host.rsplit_once(':').map_or(host, |x| x.0);
     let safe = matches!(*req.method(), Method::GET | Method::HEAD);
-    if !matches!(name, "127.0.0.1" | "localhost") || (!safe && !h.contains_key("x-paperdesk")) {
+    if !matches!(name, "127.0.0.1" | "localhost") || (!safe && !h.contains_key("x-papercow")) {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
     let mut r = next.run(req).await;
@@ -163,6 +224,29 @@ async fn asset(req: Request) -> Response {
             ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache.to_string())], f.data.into_owned()).into_response()
         }
         None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_old_paperdesk_library_moves_to_the_new_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let (old, new) = (t.path().join("paperdesk").join("data"), t.path().join("papercow").join("data"));
+        std::fs::create_dir_all(old.join("pdf")).unwrap();
+        std::fs::write(old.join("library.db"), "x").unwrap();
+        std::fs::write(old.join("pdf").join("1.pdf"), "y").unwrap();
+        assert_eq!(super::carry_over(&old, &new), new);
+        assert!(new.join("library.db").exists() && new.join("pdf").join("1.pdf").exists());
+        assert!(!t.path().join("paperdesk").exists(), "the empty old folder is tidied away");
+
+        // Once moved, or when there is nothing to move, the new folder is used as it is.
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("library.db"), "z").unwrap();
+        assert_eq!(super::carry_over(&old, &new), new);
+        assert_eq!(std::fs::read_to_string(new.join("library.db")).unwrap(), "x", "an existing new library is never replaced");
+        let fresh = t.path().join("fresh");
+        assert_eq!(super::carry_over(&t.path().join("none"), &fresh), fresh);
     }
 }
 
@@ -262,7 +346,7 @@ fn page_no(q: &HashMap<String, String>) -> usize { q.get("page").and_then(|p| p.
 async fn references(State(a): State<App>, Path(id): Path<i64>) -> Out {
     let p = db::get(&a.db(), id)?;
     let (items, unmatched, n) = insight::references(&a, &p).await;
-    Ok(Json(json!({"items": items, "unmatched": unmatched, "warnings": n.0})))
+    Ok(Json(json!({"items": items, "unmatched": unmatched, "warnings": sources::s2::with_note(&a, n.0)})))
 }
 async fn citations(State(a): State<App>, Path(id): Path<i64>, Query(q): Q) -> Out {
     let p = db::get(&a.db(), id)?;
@@ -272,7 +356,7 @@ async fn citations(State(a): State<App>, Path(id): Path<i64>, Query(q): Q) -> Ou
 async fn similar(State(a): State<App>, Path(id): Path<i64>) -> Out {
     let p = db::get(&a.db(), id)?;
     let (items, n) = insight::similar(&a, &p).await;
-    Ok(Json(json!({"items": items, "warnings": n.0})))
+    Ok(Json(json!({"items": items, "warnings": sources::s2::with_note(&a, n.0)})))
 }
 async fn people(State(a): State<App>, Path(id): Path<i64>) -> Out {
     let p = db::get(&a.db(), id)?;
@@ -313,9 +397,35 @@ async fn method_ai(State(a): State<App>, Path(id): Path<i64>) -> Out {
     Ok(Json(insight::method_ai(&a, &p).await?))
 }
 async fn score_of(State(a): State<App>, Path(id): Path<i64>) -> Out {
-    let p = db::get(&a.db(), id)?;
+    let mut p = db::get(&a.db(), id)?;
     let (refs, _, _) = insight::references(&a, &p).await;
+    p.work.retracted = insight::retracted(&a, &p).await;
     Ok(Json(score::score(&p, &refs, &a.settings().weights, insight::this_year())))
+}
+
+// ---- checks ----
+
+async fn notices(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    let p = db::get(&a.db(), id)?;
+    Ok(Json(insight::notices(&a, &p).await))
+}
+async fn stats(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    let p = db::get(&a.db(), id)?;
+    let mut v = statcheck::check(&p.pages);
+    v["has_text"] = json!(p.text_chars > 2000);
+    Ok(Json(v))
+}
+async fn availability(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    let p = db::get(&a.db(), id)?;
+    Ok(Json(availability::check(&a, &p).await))
+}
+async fn stance_of(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    let p = db::get(&a.db(), id)?;
+    Ok(Json(stance::summary(&a, &p).await?))
+}
+async fn stance_ai(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    let p = db::get(&a.db(), id)?;
+    Ok(Json(stance::sort_with_ai(&a, &p).await?))
 }
 async fn author(State(a): State<App>, Path(id): Path<String>, Query(q): Q) -> Out {
     if !id.starts_with('A') || !id[1..].bytes().all(|b| b.is_ascii_digit()) { return Err(anyhow!("Unknown author").into()) }
@@ -323,6 +433,65 @@ async fn author(State(a): State<App>, Path(id): Path<String>, Query(q): Q) -> Ou
     let (who, works) = tokio::join!(sources::openalex::author(&a, &id), sources::openalex::author_works(&a, &id, sort, page_no(&q)));
     let (total, items) = works?;
     Ok(Json(json!({"author": who?.ok_or_else(|| anyhow!("No profile found"))?, "total": total, "items": items})))
+}
+
+// ---- across the library ----
+
+async fn search_all(State(a): State<App>, Query(q): Q) -> Out {
+    Ok(Json(library::search(&a.db(), q.get("q").map_or("", |s| s.as_str()))?))
+}
+async fn compare(State(a): State<App>, Query(q): Q) -> Out {
+    let ids = library::ids(q.get("ids").map_or("", |s| s.as_str()))?;
+    Ok(Json(library::compare(&a.db(), &ids)?))
+}
+async fn map(State(a): State<App>) -> Out { Ok(Json(library::map(&a).await?)) }
+
+#[derive(Deserialize)]
+struct Ask { ids: Vec<i64>, input: String, #[serde(default)] history: Vec<(String, String)> }
+
+/// One question to several papers. Streams like the chat; nothing is stored.
+async fn ask(State(a): State<App>, Json(i): Json<Ask>) -> Out<Response> {
+    let q = i.input.trim().to_string();
+    if q.is_empty() { return Err(anyhow!("Type a question first").into()) }
+    let ids = library::ids(&i.ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))?;
+    let all: Vec<db::Paper> = ids.iter().map(|id| db::get(&a.db(), *id)).collect::<anyhow::Result<_>>()?;
+    let (papers, skipped): (Vec<db::Paper>, Vec<db::Paper>) = all.into_iter().partition(|p| p.text_chars >= 500);
+    if papers.is_empty() { return Err(anyhow!("None of these papers has readable text. Add their PDFs first.").into()) }
+    let skipped: Vec<String> = skipped.iter().map(|p| p.work.title.clone()).collect();
+    let list: Vec<Value> = papers.iter().enumerate().map(|(n, p)| json!({"tag": library::tag(n), "id": p.id, "title": p.work.title, "year": p.work.year})).collect();
+
+    if !a.settings().ai_ready() {
+        let ids: Vec<i64> = papers.iter().map(|p| p.id).collect();
+        let hits: Vec<Value> = db::search_in(&a.db(), &ids, &q, 8)?.into_iter().map(|(id, n, t)| {
+            let at = papers.iter().position(|p| p.id == id).unwrap_or(0);
+            json!({"paper": id, "tag": library::tag(at), "page": n, "text": t})
+        }).collect();
+        let text = if hits.is_empty() { "No passage in these papers matches those words." } else { "These passages match your question best." };
+        return Ok(Json(json!({"text": text, "meta": {"mode": "passages", "passages": hits, "papers": list, "skipped": skipped}})).into_response());
+    }
+
+    let (prompt, whole) = library::ask_prompt(&a, &papers, &q, &i.history)?;
+    let mut rx = llm::stream(&a, &prompt).await?;
+    let (tx, out) = tokio::sync::mpsc::channel::<Result<Event, std::convert::Infallible>>(64);
+    tokio::spawn(async move {
+        let ev = |k: &str, v: Value| Ok(Event::default().event(k).data(v.to_string()));
+        let (mut text, mut problem) = (String::new(), None);
+        while let Some(x) = rx.recv().await {
+            match x {
+                Ok(t) => { text += &t; if tx.send(ev("delta", json!(t))).await.is_err() { return } }
+                Err(e) => { problem = Some(e.to_string()); break }
+            }
+        }
+        if text.trim().is_empty() {
+            let _ = tx.send(ev("fail", json!(problem.unwrap_or_else(|| "The model sent an empty answer. Try again.".into())))).await;
+            return;
+        }
+        let list: Vec<Value> = list.into_iter().zip(whole).map(|(mut v, w)| { v["whole"] = json!(w); v }).collect();
+        let meta = json!({"mode": "ai", "papers": list, "skipped": skipped, "quotes": library::check_quotes(&papers, &text), "problem": problem});
+        let _ = tx.send(ev("done", meta)).await;
+    });
+    let stream = futures_util::stream::unfold(out, |mut r| async move { r.recv().await.map(|x| (x, r)) });
+    Ok(Sse::new(stream).into_response())
 }
 
 // ---- chat ----
@@ -389,6 +558,7 @@ async fn settings(State(a): State<App>) -> Out {
         "provider": e.provider, "model": s.model, "default_claude_model": config::DEFAULT_CLAUDE_MODEL, "openai_base": s.openai_base, "context_chars": s.context_chars,
         "has": {"openalex_key": !e.openalex_key.is_empty(), "s2_key": !e.s2_key.is_empty(), "anthropic_key": !e.anthropic_key.is_empty(), "openai_key": !e.openai_key.is_empty()},
         "ai_ready": e.ai_ready(), "data_dir": a.dir.display().to_string(),
+        "s2_key_refused": !e.s2_key.is_empty() && a.s2_key_refused.load(Ordering::Relaxed),
         "zotero": {"mode": s.zotero_mode, "user": s.zotero_user, "has_key": !e.zotero_key.is_empty(),
                    "group": s.zotero_group, "group_name": s.zotero_group_name,
                    "collection": s.zotero_collection, "collection_name": s.zotero_collection_name},
@@ -426,6 +596,7 @@ async fn save_settings(State(a): State<App>, _h: HeaderMap, Json(v): Json<Value>
             n.weights = w.iter().filter(|(k, _)| score::is_metric(k)).filter_map(|(k, x)| Some((k.clone(), x.as_f64()?.clamp(0.0, 100.0)))).collect();
         }
         n.save(&a.dir)?;
+        if n.s2_key != s.s2_key { a.s2_key_refused.store(false, Ordering::Relaxed) }
         *s = n;
     }
     settings(State(a)).await

@@ -1,15 +1,16 @@
 import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
-import { el, fill, svg, api, work, openKey, year, tip, norm, plural, pageChip, safeUrl } from "./ui.js";
+import { el, fill, svg, api, work, openKey, year, tip, norm, plural, pageChip, safeUrl, STANCE } from "./ui.js";
 import { createReader } from "./reader.js";
 import { lineage, bars } from "./charts.js";
 import { renderChat, events } from "./chat.js";
 import { openSettings } from "./settings.js";
+import { searchView, compareView, askView, mapView } from "./across.js";
 
 const $ = (id) => document.getElementById(id);
 export const S = { id: 0, paper: null, bibtex: "", notes: [], tab: "overview", data: {} };
 
 const TABS = [
-  ["paper", "Paper"], ["overview", "Overview"], ["chat", "Chat"], ["method", "Method"], ["score", "Score"],
+  ["paper", "Paper"], ["overview", "Overview"], ["chat", "Chat"], ["method", "Method"], ["score", "Score"], ["checks", "Checks"],
   ["references", "References"], ["citations", "Cited by"], ["similar", "Similar"], ["people", "People"],
   ["timeline", "Timeline"], ["news", "News"], ["activity", "Current work"],
 ];
@@ -61,7 +62,7 @@ function show(r) {
   if (!same) S.tab = "overview";
   $("library").hidden = true;
   $("desk").hidden = false;
-  document.title = r.paper.work.title + " | PaperDesk";
+  document.title = r.paper.work.title + " | PaperCow";
   const want = "#paper=" + S.id;
   if (location.hash !== want) history.pushState(null, "", want);
   $("q").value = "";
@@ -71,18 +72,47 @@ function show(r) {
 const reload = async (r) => show(await r);
 
 async function route() {
-  const [k, v] = location.hash.slice(1).split("=");
+  const h = location.hash.slice(1), i = h.indexOf("=");
+  const [k, v] = i < 0 ? [h, ""] : [h.slice(0, i), h.slice(i + 1)];
   if (k === "open" && v) { history.replaceState(null, "", "#"); await library(); return openPaper(decodeURIComponent(v)); }
   if (k === "paper" && v) return run("Opening…", () => api("/papers/" + encodeURIComponent(v)));
+  if (k === "search") return across((b) => searchView(b, decodeURIComponent(v)), "Search");
+  if (k === "compare" && v) return across((b) => compareView(b, v), "Compare papers");
+  if (k === "ask" && v) return across((b) => askView(b, v), "Ask these papers");
+  if (k === "map") return across(mapView, "Map of your library");
   library();
 }
 
+/** A page about the whole library, shown where the library list goes. */
+function across(view, title) {
+  reader.close();
+  hidePop();
+  S.id = 0;
+  say("");
+  document.title = title + " | PaperCow";
+  $("desk").hidden = true;
+  const box = $("library");
+  box.hidden = false;
+  box.scrollTop = 0;
+  view(box);
+}
+
+/** Open a paper in the library at a page, highlighting a passage there. */
+export function openAt(id, page, quote) {
+  S.jumpTo = { id, page, quote };
+  if (S.id === id) return toPage(page, quote);
+  location.hash = "#paper=" + id;
+}
+
 // ---- library ----
+/** Papers ticked in the library, for comparing or asking. Kept while the page is open. */
+const sel = new Set();
+
 async function library() {
   reader.close();
   hidePop();
   S.id = 0;
-  document.title = "PaperDesk";
+  document.title = "PaperCow";
   $("desk").hidden = true;
   const box = $("library");
   box.hidden = false;
@@ -96,12 +126,32 @@ async function library() {
         [["10.1109/tse.2025.3641486", "C2SaferRust (DOI)"], ["1706.03762", "Attention Is All You Need (arXiv)"]]
           .map(([k, t]) => el("button", { class: "text", onclick: () => openPaper(k) }, t))));
   }
+  for (const id of sel) if (!papers.some((p) => p.id === id)) sel.delete(id);
+  const q = el("input", { type: "search", placeholder: "Search the text of all your papers", "aria-label": "Search your papers" });
+  const bar = el("div", { class: "selbar", role: "region", "aria-label": "Chosen papers" });
+  const drawBar = () => {
+    const n = sel.size, ids = [...sel].join(",");
+    bar.hidden = !n;
+    fill(bar, el("span", {}, `${plural(n, "paper")} chosen`),
+      el("button", { class: "solid", disabled: n < 2, title: n < 2 ? "Choose at least two" : null, onclick: () => { location.hash = "#compare=" + ids; } }, "Compare"),
+      el("button", { class: "btn", onclick: () => { location.hash = "#ask=" + ids; } }, n === 1 ? "Ask this paper" : "Ask these papers"),
+      el("button", { class: "text", onclick: () => { sel.clear(); box.querySelectorAll(".shelf input").forEach((c) => { c.checked = false; }); drawBar(); } }, "Clear"),
+      n > 8 && el("span", { class: "nof" }, "Choose at most 8."));
+    for (const b of bar.querySelectorAll("button.solid, button.btn")) if (n > 8) b.disabled = true;
+  };
   fill(box, el("h1", {}, "Your library"), el("p", { class: "sub soft" }, `${plural(papers.length, "paper")}, newest first`), zoteroBar(),
+    el("div", { class: "row tools" },
+      el("form", { class: "row find", role: "search", onsubmit: (e) => { e.preventDefault(); const v = q.value.trim(); if (v) location.hash = "#search=" + encodeURIComponent(v); } }, q, el("button", { class: "btn" }, "Search")),
+      el("button", { class: "btn", onclick: () => { location.hash = "#map"; } }, "Map of your library")),
+    el("p", { class: "small soft" }, "Tick papers to compare them side by side or ask them a question together."),
+    bar,
     el("ul", { class: "shelf" }, papers.map((p) => el("li", {},
+      el("input", { type: "checkbox", checked: sel.has(p.id), "aria-label": "Choose " + (p.work.title || "this paper"), onchange: (e) => { e.target.checked ? sel.add(p.id) : sel.delete(p.id); drawBar(); } }),
       el("span", { class: "yr" }, p.work.year || "n.d."),
       el("div", {}, el("a", { class: "t", href: "#paper=" + p.id }, p.work.title || "Untitled"),
         el("div", { class: "small soft" }, [names(p.work.authors), p.work.venue, !p.has_pdf && "no PDF yet", !p.matched && "not matched to a record"].filter(Boolean).join(", "))),
       el("button", { class: "btn", "aria-label": "Remove " + p.work.title, onclick: () => confirmRemove(p) }, "Remove")))));
+  drawBar();
 }
 const names = (a) => a.length > 3 ? `${a[0].name} and ${a.length - 1} others` : a.map((x) => x.name).join(", ");
 
@@ -169,7 +219,7 @@ async function zoteroSync() {
   say("Reading the Zotero collection…");
   let done = null;
   try {
-    const r = await fetch("/api/zotero/sync", { method: "POST", headers: { "x-paperdesk": "1" } });
+    const r = await fetch("/api/zotero/sync", { method: "POST", headers: { "x-papercow": "1" } });
     if (!r.headers.get("content-type")?.startsWith("text/event-stream")) throw new Error((await r.json().catch(() => ({}))).error || `Something went wrong (${r.status})`);
     for await (const [k, v] of events(r.body)) {
       if (k === "item") say(`Bringing in ${v.n} of ${v.total} from Zotero: ${v.title}`);
@@ -240,13 +290,18 @@ function fetchOnce(id, key, path) {
 const warnings = (d) => (d.warnings || []).length ? el("div", { class: "warn small" }, d.warnings.map((w) => el("p", {}, w))) : null;
 const list = (items, opt) => el("ul", { class: "works" }, items.map((w) => work(w, { open: () => openPaper(openKey(w)), author: showAuthor, ...opt })));
 
-const VIEWS = { overview, chat: (b) => renderChat(b), method, score, references, citations, similar, people, timeline, news, activity };
+const VIEWS = { overview, chat: (b) => renderChat(b), method, score, checks, references, citations, similar, people, timeline, news, activity };
 
 function overview(box) {
   const p = S.paper, w = p.work;
   const link = (u, t) => safeUrl(u) && el("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, t);
+  const flags = el("div", { class: "flags" }, w.retracted && el("p", { class: "alarm" }, "This paper has been retracted."));
+  if (p.matched) fetchOnce(S.id, "notices", "notices").then((d) => {
+    if (!flags.isConnected) return;
+    fill(flags, d.notices.map(noticeP), d.refs.length > 0 && el("p", { class: "warn" }, refsFlagged(d.refs.length), " ", el("button", { class: "text", onclick: () => go("checks") }, "See Checks")));
+  }).catch(() => {});
   box.append(...[
-    w.retracted && el("p", { class: "alarm" }, "This paper has been retracted."),
+    flags,
     el("h1", {}, w.title || "Untitled"),
     el("div", { class: "names" }, w.authors.map((a) => a.id ? el("button", { class: "text", onclick: () => showAuthor(a.id) }, a.name) : el("span", {}, a.name))),
     el("p", { class: "soft" }, [w.venue, w.date || w.year, w.kind && w.kind.replaceAll("-", " ")].filter(Boolean).join(", ")),
@@ -306,7 +361,7 @@ async function drawLineage(box) {
   fill(box, lineage(S.paper.work, refs, cites, c.value?.total || cites.length, (w) => openPaper(openKey(w))));
 }
 
-const LABEL = {
+export const LABEL = {
   research_questions: "Research questions", methodology: "Methodology", datasets: "Data and benchmarks", test_setup: "How it was tested",
   validation: "How results were validated", results: "Main results", limitations: "Limitations", future_work: "Future work", contributions: "Contributions",
 };
@@ -389,7 +444,11 @@ function references(box, focusNo) {
           el("div", { class: "row small" }, pageChip(r.page), el("button", { class: "text", onclick: () => openPaper(refTitle(r.text)) }, "Search for it")))))));
     };
     q.oninput = draw;
-    fill(box, el("h2", {}, "Papers it cites"), el("p", { class: "soft" }, plural(d.items.length + d.unmatched.length, "reference")), warnings(d), el("div", {}, q), out);
+    const flag = el("div");
+    fill(box, el("h2", {}, "Papers it cites"), el("p", { class: "soft" }, plural(d.items.length + d.unmatched.length, "reference")), warnings(d), flag, el("div", {}, q), out);
+    if (S.paper.matched) fetchOnce(S.id, "notices", "notices").then((n) => {
+      if (flag.isConnected && n.refs.length) fill(flag, el("p", { class: "warn" }, refsFlagged(n.refs.length), " ", el("button", { class: "text", onclick: () => go("checks") }, "See which")));
+    }).catch(() => {});
     draw();
     if (focusNo) {
       const li = out.querySelector(`[data-no="${focusNo}"]`);
@@ -414,7 +473,9 @@ function citations(box) {
   const more = el("button", { class: "btn", onclick: () => { page++; next(); } }, "Show more");
   const out = el("div"), info = el("p", { class: "soft" });
   const sel = el("select", { "aria-label": "Sort", onchange: () => { sort = sel.value; page = 1; items = []; fill(out); next(); } }, Object.entries(sorts).map(([v, t]) => el("option", { value: v }, t)));
-  box.append(el("h2", {}, "Papers that cite it"), el("div", { class: "row" }, info, sel), out, more);
+  const how = el("section", { class: "how" });
+  box.append(el("h2", {}, "Papers that cite it"), how, el("div", { class: "row" }, info, sel), out, more);
+  if (S.paper.matched) stanceView(how);
   more.hidden = true;
   let turn = 0;
   async function next() {
@@ -433,10 +494,129 @@ function citations(box) {
   next();
 }
 
+/** How citing papers use this one: backing it up, pushing back, or only mentioning it. */
+function stanceView(box) {
+  const id = S.id;
+  load(box, "stance", "stance", draw, "Reading how citing papers mention it…");
+  function draw(d) {
+    if (!d.with_context) return fill(box, warnings(d));
+    const c = d.counts, ai = d.mode === "ai";
+    const btn = d.ai_ready && el("button", { class: "btn", onclick: async () => {
+      btn.disabled = true;
+      btn.textContent = "Sorting…";
+      try {
+        const store = S.data, n = await api(`/papers/${id}/stance`, {});
+        store.stance = n;
+        for (const k of Object.keys(store)) if (k.startsWith("cites:")) delete store[k];
+        if (S.id === id && S.tab === "citations") go("citations");
+      } catch (e) { btn.disabled = false; btn.textContent = "Try again"; say(e.message, true); }
+    } }, ai ? "Sort again with AI" : "Sort with AI");
+    const group = (k) => {
+      const items = d.items.filter((w) => w.stance === k);
+      return items.length > 0 && el("details", { open: k === "disputes" && items.length <= 5 }, el("summary", {}, `${STANCE[k]} (${items.length})`), list(items));
+    };
+    fill(box, el("h3", {}, "How citing papers use it"),
+      el("p", { class: "tags" }, el("span", { class: "tag disputes" }, `${c.disputes} push back`), el("span", { class: "tag supports" }, `${c.supports} back it up`), el("span", { class: "tag" }, `${c.mentions} only mention it`)),
+      el("p", { class: "small soft" }, `Sorted ${ai ? `by ${d.model}` : "by word rules"} from the sentences in which ${plural(d.with_context, "citing paper")} mention it, as Semantic Scholar has them. `,
+        ai ? "Each reason is the model’s reading, so check the sentence before relying on it." : `Word rules miss a lot and can’t always tell which paper a sentence is about.${d.ai_ready ? "" : " Set up an AI model in Settings to sort them more carefully."}`),
+      btn && el("div", { class: "row" }, btn), warnings(d), group("disputes"), group("supports"));
+  }
+}
+
 function similar(box) {
   box.append(el("h2", {}, "Closely related papers"));
   load(box, "similar", "similar", (d) => box.append(...[warnings(d), d.items.length
     ? el("p", { class: "small soft" }, "Ranked by shared references and by what Semantic Scholar and OpenAlex suggest.") : el("p", {}, "No close relatives found."), list(d.items)].filter(Boolean)), "Comparing reference lists…");
+}
+
+// ---- checks ----
+const WHAT = {
+  retraction: "This paper has been retracted", concern: "An expression of concern has been published about this paper",
+  correction: "This paper has been corrected", update: "This paper has been updated",
+};
+const SHORT = { retraction: "Retracted", concern: "Expression of concern", correction: "Corrected", update: "Updated" };
+const noticeMore = (x) => [x.date && ` (${x.date})`, ".", x.source === "retraction-watch" && " Reported by Retraction Watch.", x.source === "OpenAlex" && " Marked in OpenAlex.",
+  x.doi && [" ", el("a", { href: "https://doi.org/" + x.doi, target: "_blank", rel: "noopener noreferrer" }, "Read the notice")]];
+const noticeP = (x) => el("p", { class: x.kind === "retraction" ? "alarm" : "warn" }, WHAT[x.kind] || x.label, noticeMore(x));
+const refsFlagged = (n) => `${plural(n, "paper")} it cites ${n === 1 ? "has" : "have"} been retracted, corrected or flagged.`;
+
+function checks(box) {
+  const a = el("section", { class: "sec" }), b = el("section", { class: "sec" }), c = el("section", { class: "sec" });
+  box.append(el("h2", {}, "Checks"),
+    el("p", { class: "small soft" }, "Three things that are easy to miss while reading: notices about the paper and the papers it cites, statistics that don’t add up, and links to code and data that lead nowhere. Each check is mechanical, so read its reasons before drawing conclusions."),
+    a, b, c);
+  a.append(el("h3", {}, "Retractions and corrections"));
+  b.append(el("h3", {}, "Reported statistics"));
+  c.append(el("h3", {}, "Code and data"));
+  if (S.paper.matched) load(a, "notices", "notices", (d) => a.append(...noticesView(d).filter(Boolean)), "Asking Crossref…");
+  else a.append(el("p", { class: "soft" }, "Match this PDF to a record first, so its DOI is known."));
+  if (S.paper.text_chars < 500) {
+    const why = S.paper.has_pdf ? "This PDF has no readable text, so there is nothing to check." : "Add the PDF to check this.";
+    return b.append(el("p", { class: "warn" }, why)), c.append(el("p", { class: "warn" }, why));
+  }
+  load(b, "stats", "stats", (d) => b.append(...statsView(d).flat().filter(Boolean)), "Recomputing p-values…");
+  load(c, "availability", "availability", (d) => c.append(...availabilityView(d).filter(Boolean)), "Visiting the links in the paper…");
+}
+
+function noticesView(d) {
+  const out = [warnings(d)];
+  if (d.notices.length) out.push(...d.notices.map(noticeP));
+  else out.push(el("p", {}, d.doi ? "Crossref and OpenAlex list no retraction, correction or expression of concern for this paper." : "This paper has no DOI, so Crossref can’t be asked. OpenAlex lists no retraction."));
+  if (d.refs.length) {
+    out.push(el("p", { class: "warn" }, refsFlagged(d.refs.length), " Check how much the paper relies on ", d.refs.length === 1 ? "it." : "them."),
+      el("ul", { class: "works" }, d.refs.map((r) => {
+        const li = work(r.work, { open: () => openPaper(openKey(r.work)), author: showAuthor, ref: true });
+        li.append(...r.notices.map((x) => el("span", { class: x.kind === "retraction" ? "nof" : "small" }, SHORT[x.kind] || x.label, noticeMore(x))));
+        return li;
+      })));
+  } else if (d.refs_total) out.push(el("p", { class: "soft" }, `None of the ${plural(d.refs_checked, "reference")} with a DOI has a notice.`));
+  out.push(el("p", { class: "small soft" }, "From Crossref, which includes the Retraction Watch database, and from OpenAlex. A notice can be missing if the publisher never registered it."));
+  return out;
+}
+
+function statsView(d) {
+  const out = [];
+  if (!d.has_text) out.push(el("p", { class: "warn" }, "Little readable text, so results may be missed."));
+  if (!d.tests.length) out.push(el("p", {}, "No test results written out in the text, such as “t(28) = 2.20, p = .04”, were found. Papers without significance tests, or with results only in tables, have nothing to check here."));
+  else {
+    const n = d.inconsistent;
+    out.push(el("p", {}, `${plural(d.tests.length, "test result")} found. `, n
+      ? `${n} ${n === 1 ? "doesn’t" : "don’t"} match the p-value printed with ${n === 1 ? "it" : "them"}${d.decision ? `, and ${d.decision} of ${n === 1 ? "it" : "these"} would change whether the result is significant` : ""}.`
+      : "Every p-value matches its test statistic."));
+    const row = (t) => el("li", {}, el("div", {}, el("code", {}, t.printed), " ", pageChip(t.page, t.quote)),
+      el("span", { class: t.verdict === "decision" ? "nof" : t.verdict === "ok" ? "small soft" : "small" },
+        t.verdict === "ok" ? `Recomputed: ${t.computed}. ${t.note}` : `Printed ${t.reported}, recomputed ${t.computed}. ${t.note}`));
+    const bad = d.tests.filter((t) => t.verdict !== "ok"), good = d.tests.filter((t) => t.verdict === "ok");
+    if (bad.length) out.push(el("ul", { class: "points" }, bad.map(row)));
+    if (good.length) out.push(el("details", {}, el("summary", {}, `${plural(good.length, "result")} that ${good.length === 1 ? "matches" : "match"}`), el("ul", { class: "points" }, good.map(row))));
+  }
+  const g = d.grim;
+  if (g.checked) {
+    out.push(el("h4", {}, "Means and sample sizes"), g.impossible.length
+      ? [el("p", {}, `${g.impossible.length} of ${plural(g.checked, "mean")} can’t come from whole-number data with the sample size given next to ${g.impossible.length === 1 ? "it" : "them"}:`),
+        el("ul", { class: "points" }, g.impossible.map((m) => el("li", {}, el("div", {}, el("code", {}, `M = ${m.mean}, n = ${m.n}`), " ", pageChip(m.page, "M = " + m.mean)), el("span", { class: "small soft" }, m.printed))))]
+      : el("p", {}, `${plural(g.checked, "mean")} checked against the sample size given next to ${g.checked === 1 ? "it" : "them"}; all are possible.`),
+      el("p", { class: "small soft" }, "This check (GRIM) only applies to whole-number data, such as answers to a single rating question, or counts. Averages over several questions, or of measurements such as times, can take any value, so a flag may be fine."));
+  }
+  out.push(el("p", { class: "small soft" }, "Each p-value is recomputed from its test statistic and degrees of freedom, allowing for rounding, as the statcheck tool does. Only results written out in the text are read, not tables. A mismatch is often a typo, but one that changes whether a result is significant deserves a closer look."));
+  return out;
+}
+
+const LINK_STATUS = { ok: ["Works", "supports"], empty: ["Empty", "disputes"], gone: ["Not found", "disputes"], closed: ["Not public", "disputes"], unchecked: ["Not checked", ""] };
+function availabilityView(d) {
+  const out = [];
+  if (d.statements.length) out.push(el("ul", { class: "points" }, d.statements.map((s) => el("li", {}, el("div", {}, s.text, " ", pageChip(s.page, s.text)),
+    s.restricted ? el("span", { class: "small" }, "Says some material can’t be shared.")
+      : s.on_request && el("span", { class: "small" }, "“Available on request” leaves no copy that anyone can check, and such requests often go unanswered.")))));
+  else out.push(el("p", {}, "The paper says nothing clear about sharing its code or data."));
+  if (d.links.length) out.push(el("h4", {}, "Links"), el("ul", { class: "works" }, d.links.map((l) => {
+    const [label, tone] = LINK_STATUS[l.status] || LINK_STATUS.unchecked;
+    return el("li", {}, el("div", { class: "head" }, ext(l.url, l.url.replace(/^https?:\/\//, ""))),
+      el("span", { class: "small" }, el("span", { class: "tag " + tone }, label), " ", l.kind, l.detail && `. ${l.detail}`), el("span", {}, pageChip(l.page)));
+  })));
+  else out.push(el("p", { class: "soft" }, "No links to code or data sites, such as GitHub, Zenodo, OSF or Hugging Face, were found in the text."));
+  out.push(el("p", { class: "small soft" }, "Links are read from the paper’s text, not from its reference list. A repository that exists can still lack what the paper describes, so open it to see."));
+  return out;
 }
 
 const person = (a, extra) => el("li", {},
@@ -561,6 +741,8 @@ async function loadPdf() {
         safeUrl(p.work.landing) && el("a", { href: p.work.landing, target: "_blank", rel: "noopener noreferrer" }, "Publisher’s page")));
   }
   try { await reader.open(`/api/papers/${p.id}/pdf?t=${p.text_chars}`, p.text_chars < 500, { max: p.printed_refs, round: p.cite_style === "(" }); } catch (e) { say("The PDF could not be displayed: " + e.message, true); }
+  const j = S.jumpTo;
+  if (j?.id === p.id) { S.jumpTo = null; toPage(j.page, j.quote); }
 }
 
 // ---- reference pop-up ----
