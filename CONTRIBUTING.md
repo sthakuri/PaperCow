@@ -35,6 +35,8 @@ A few rules keep PaperCow what it is:
 
 [papercow.org](https://papercow.org) is the `docs/` folder, published by GitHub Pages. It is plain HTML and CSS. For a new release, update the version, file size and download links in `docs/index.html`.
 
+The Microsoft Store package is made with `packaging/windows/build.ps1`, and `packaging/windows/store-listing.md` holds the text for the Store page.
+
 ## License
 
 By contributing, you agree that your work is published under the [MIT license](LICENSE).

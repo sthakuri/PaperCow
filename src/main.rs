@@ -120,20 +120,29 @@ fn main() {
 fn run() -> anyhow::Result<()> {
     let args = Args::parse();
     let window = cfg!(windows) && !args.browser && !args.no_open;
+    let place = |name| directories::ProjectDirs::from("", "", name).map(|d| d.data_dir().to_path_buf());
+    let mut copy_from = None;
     let dir = match args.data_dir {
         Some(d) => d,
+        None if store_app() => {
+            copy_from = ["papercow", "paperdesk"].into_iter().filter_map(place).find(|p| p.join("library.db").exists());
+            directories::UserDirs::new().context("no home folder found; pass --data-dir")?.home_dir().join("PaperCow Library")
+        }
         None => {
-            let place = |name| directories::ProjectDirs::from("", "", name).map(|d| d.data_dir().to_path_buf());
             let dir = place("papercow").context("no home folder found; pass --data-dir")?;
             match place("paperdesk") { Some(old) => carry_over(&old, &dir), None => dir }
         }
     };
-    std::fs::create_dir_all(dir.join("pdf"))?;
     let rt = tokio::runtime::Runtime::new()?;
     // The port comes first: when it is taken, the library is probably open there.
     let listener = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", args.port)))
         .with_context(|| format!("Port {} is taken, perhaps by PaperCow already running. Close it, or start with --port {}.", args.port, args.port.wrapping_add(1)))?;
-    let notice = backup::apply(&dir).unwrap_or_else(|e| Some(format!("Your backup could not be restored yet: {e}. PaperCow will try again the next time it starts.")));
+    let copied = match copy_from {
+        Some(old) => bring_copy(&old, &dir).with_context(|| format!("Your library could not be copied from {} to {}", old.display(), dir.display()))?,
+        None => None,
+    };
+    std::fs::create_dir_all(dir.join("pdf"))?;
+    let notice = backup::apply(&dir).unwrap_or_else(|e| Some(format!("Your backup could not be restored yet: {e}. PaperCow will try again the next time it starts."))).or(copied);
     let conn = Arc::new(Mutex::new(db::open(&dir)?));
     let app: App = Arc::new(Inner {
         http: http::Http::new(conn.clone())?, db: conn, eps: Endpoints::from_env(),
@@ -169,6 +178,43 @@ fn carry_over(old: &std::path::Path, new: &std::path::Path) -> PathBuf {
     // Tidy the old app's now-empty folder (Windows: %APPDATA%\paperdesk). Only an empty folder is removed.
     if let Some(p) = old.parent().filter(|p| p.file_name().is_some_and(|n| n == "paperdesk")) { let _ = std::fs::remove_dir(p); }
     new.to_path_buf()
+}
+
+/// Was PaperCow installed as a Windows package (from the Microsoft Store)?
+/// Windows then puts new files under AppData in a private folder, edits the
+/// ones already there in place, and deletes the private folder on uninstall.
+/// A library there would be split and then lost, so it is kept elsewhere.
+fn store_app() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{Foundation::APPMODEL_ERROR_NO_PACKAGE, Storage::Packaging::Appx::GetCurrentPackageFullName};
+        let mut len = 0;
+        unsafe { GetCurrentPackageFullName(&mut len, std::ptr::null_mut()) != APPMODEL_ERROR_NO_PACKAGE }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// The first time the Store version starts, copy the library of the downloaded
+/// version, which stays as it is. Returns what to tell the user, if anything was copied.
+fn bring_copy(old: &std::path::Path, new: &std::path::Path) -> std::io::Result<Option<String>> {
+    fn copy(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            if e.file_name() == "webview" { continue } // the browser's own cache
+            let to = to.join(e.file_name());
+            if e.file_type()?.is_dir() { copy(&e.path(), &to)? } else { std::fs::copy(e.path(), to)?; }
+        }
+        Ok(())
+    }
+    if new.exists() { return Ok(None) }
+    // Under another name until complete, so that a copy cut short is never taken for the library.
+    let part = new.with_extension("part");
+    if part.exists() { std::fs::remove_dir_all(&part)? }
+    copy(old, &part)?;
+    std::fs::rename(&part, new)?;
+    Ok(Some(format!("Your library was copied to {}. The one you had before is still in {}; changes made here don't appear there.", new.display(), old.display())))
 }
 
 fn router(app: App) -> Router {
@@ -316,6 +362,27 @@ mod tests {
         assert_eq!(std::fs::read_to_string(new.join("library.db")).unwrap(), "x", "an existing new library is never replaced");
         let fresh = t.path().join("fresh");
         assert_eq!(super::carry_over(&t.path().join("none"), &fresh), fresh);
+    }
+
+    #[test]
+    fn store_version_copies_the_library_once() {
+        // Tests run outside any package.
+        assert!(!super::store_app());
+
+        let t = tempfile::tempdir().unwrap();
+        let (old, new) = (t.path().join("data"), t.path().join("PaperCow Library"));
+        for d in ["pdf", "webview"] { std::fs::create_dir_all(old.join(d)).unwrap() }
+        for f in ["library.db", "pdf/1.pdf", "webview/cache"] { std::fs::write(old.join(f), "x").unwrap() }
+        std::fs::create_dir_all(t.path().join("PaperCow Library.part/pdf")).unwrap();
+        std::fs::write(t.path().join("PaperCow Library.part/pdf/half.pdf"), "cut short").unwrap();
+
+        assert!(super::bring_copy(&old, &new).unwrap().is_some());
+        assert!(new.join("library.db").exists() && new.join("pdf/1.pdf").exists() && old.join("library.db").exists());
+        assert!(!new.join("webview").exists() && !new.join("pdf/half.pdf").exists() && !t.path().join("PaperCow Library.part").exists());
+
+        std::fs::write(new.join("library.db"), "newer").unwrap();
+        assert!(super::bring_copy(&old, &new).unwrap().is_none());
+        assert_eq!(std::fs::read_to_string(new.join("library.db")).unwrap(), "newer", "a library already there is never replaced");
     }
 }
 
