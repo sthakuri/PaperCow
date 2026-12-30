@@ -1,0 +1,34 @@
+name: Report a problem
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Please leave out API keys, unpublished manuscripts and other private text.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you see, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: paper
+    attributes:
+      label: Which paper?
+      description: A DOI or arXiv ID, if the problem concerns one paper.
+  - type: input
+    id: version
+    attributes:
+      label: PaperCow version
+      description: Run `papercow --version`, or give the name of the file you downloaded.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows 11, Windows 10, macOS, Linux]
+    validations:
+      required: true

@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PaperCow: read, check and chat with research papers</title>
+<meta name="description" content="A free, open-source app for reading, checking and chatting with research papers, privately on your own computer. For Windows, macOS and Linux.">
+<link rel="canonical" href="https://papercow.org/">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#18222c" media="(prefers-color-scheme:dark)">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://papercow.org/">
+<meta property="og:title" content="PaperCow">
+<meta property="og:description" content="Read, check and chat with research papers, privately on your own computer. Free and open source.">
+<meta property="og:image" content="https://papercow.org/img/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <a class="brand" href="/"><img src="icon.svg" alt="" width="28" height="28">PaperCow</a>
+  <nav aria-label="Main">
+    <a href="#features">Features</a>
+    <a href="#privacy">Privacy</a>
+    <a href="#download">Download</a>
+    <a href="#contribute">Contribute</a>
+    <a href="https://github.com/sthakuri/PaperCow">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="lead">
+    <h1>Read, check and chat with research papers, privately on your own computer</h1>
+    <p>PaperCow puts the PDF on the right and everything around it on the left: your notes, its references, who cites it, and whether its numbers and links hold up.</p>
+    <p class="act">
+      <a class="btn solid" href="https://github.com/sthakuri/PaperCow/releases/download/v0.1.0/papercow-0.1.0-windows-x64.zip">Download for Windows</a>
+      <a class="btn" href="#source">macOS and Linux</a>
+    </p>
+    <p class="small">Version 0.1.0, 19 MB. Free and open source under the MIT license.</p>
+  </div>
+  <picture class="shot">
+    <source srcset="img/overview-dark.webp" media="(prefers-color-scheme:dark)">
+    <img src="img/overview-light.webp" width="1920" height="1200" alt="PaperCow with a paper open. On the left, a list of panels and a chart of the older papers it cites and the newer papers that cite it. On the right, the PDF." fetchpriority="high">
+  </picture>
+</section>
+
+<section id="features" class="features">
+  <h2>What it does</h2>
+
+  <div class="part">
+    <h3>Read</h3>
+    <ul>
+      <li><b>Open a paper</b> by DOI, arXiv ID, link or title, or add a PDF. PaperCow looks for a free copy.</li>
+      <li><b>Highlights and notes</b>, saved with the page and exported as Markdown.</li>
+      <li><b>Figures and tables</b> in one list. Save a table as CSV.</li>
+      <li><b>Abbreviations and symbols</b>, with the page that explains each one.</li>
+      <li><b>Text recognition for scans</b>, so that older papers can be searched and highlighted too.</li>
+    </ul>
+  </div>
+
+  <div class="part with">
+    <div>
+      <h3>Check</h3>
+      <ul>
+        <li><b>Retractions and corrections</b>, for the paper and for the papers it cites.</li>
+        <li><b>Reported p-values</b>, recomputed from the test results in the text.</li>
+        <li><b>Code and data links</b>, visited to see whether they still work.</li>
+        <li><b>A quality score</b> with a reason for every point, and weights you can change. It uses no AI, and it can’t tell you whether the findings are right.</li>
+      </ul>
+    </div>
+    <picture class="shot">
+      <source srcset="img/checks-dark.webp" media="(prefers-color-scheme:dark)">
+      <img src="img/checks-light.webp" width="930" height="1050" loading="lazy" alt="The Checks panel, with a notice about a cited paper and ten test results whose p-values match.">
+    </picture>
+  </div>
+
+  <div class="part">
+    <h3>Ask</h3>
+    <ul>
+      <li><b>Chat with a paper.</b> Answers link to the page, and quotes are checked against the PDF.</li>
+      <li><b>Explain or translate</b> a passage you select, with the rest of the paper as context.</li>
+      <li><b>Compare papers</b> side by side, or ask up to eight of them one question.</li>
+    </ul>
+    <p class="note">Full answers need an AI model: a Claude API key, or an OpenAI-style server such as Ollama on your own computer. Without one, you get the best-matching passages. Almost everything else on this page works without AI.</p>
+  </div>
+
+  <div class="part">
+    <h3>Explore</h3>
+    <ul>
+      <li><b>References</b>, tied to the numbers in the PDF.</li>
+      <li><b>Citing papers</b>, sorted into those that back it up, push back, or only mention it.</li>
+      <li><b>Similar papers</b>, each with the reason it is listed.</li>
+      <li><b>Authors</b>, their other work, and others in the field.</li>
+      <li><b>Timeline, news and current work</b> on the topic.</li>
+    </ul>
+  </div>
+
+  <div class="part with">
+    <div>
+      <h3>Organize</h3>
+      <ul>
+        <li><b>Collections, tags and reading status.</b></li>
+        <li><b>Search</b> the full text of every paper, and your notes.</li>
+        <li><b>A map of your library</b>: which papers cite each other, and what several of them cite that you don’t have yet.</li>
+        <li><b>Follow</b> a paper, an author or a topic, and hear when a preprint has been published.</li>
+        <li><b>Zotero import</b>, from the app or the web library.</li>
+        <li><b>Citations</b> as BibTeX, RIS, APA, MLA, IEEE or Vancouver, and a <code>.bib</code> file kept up to date for LaTeX.</li>
+      </ul>
+    </div>
+    <picture class="shot">
+      <source srcset="img/map-dark.webp" media="(prefers-color-scheme:dark)">
+      <img src="img/map-light.webp" width="1500" height="1114" loading="lazy" alt="A map of ten papers, with lines between those that cite each other and dotted circles for papers they often cite.">
+    </picture>
+  </div>
+
+  <div class="part with">
+    <div>
+      <h3>Review</h3>
+      <ul>
+        <li><b>Systematic reviews.</b> Import search results, remove duplicates and screen in two stages.</li>
+        <li><b>A second screener</b>, with agreement measured and differences settled one by one.</li>
+        <li><b>The PRISMA 2020 flow diagram</b>, counted from your decisions.</li>
+        <li><b>Meta-analysis</b> with random or common effects, subgroups, forest and funnel plots, and a paragraph for your paper.</li>
+      </ul>
+    </div>
+    <img class="shot plot" src="img/forest.svg" loading="lazy" alt="A forest plot of 13 trials of the BCG vaccine against tuberculosis. Pooled risk ratio 0.49, 95% confidence interval 0.33 to 0.73.">
+  </div>
+</section>
+
+<section id="privacy">
+  <h2>What stays, and what is sent</h2>
+  <p>There is no PaperCow account and no PaperCow server. The app talks directly to the services it needs.</p>
+  <table>
+    <tbody>
+      <tr><th scope="row">Your library</th><td>Papers, notes, chats, reviews and keys stay in one folder on your computer.</td></tr>
+      <tr><th scope="row">Looking up papers</th><td>Titles, IDs and topics go to scholarly services such as OpenAlex, Crossref, arXiv and Semantic Scholar. News and code searches go to Google News, Hacker News and GitHub.</td></tr>
+      <tr><th scope="row">The text of a paper</th><td>It goes only to the AI model you choose, and only when you use a feature that needs it. With Ollama, it doesn’t leave your computer.</td></tr>
+      <tr><th scope="row">Text recognition</th><td>It runs on your computer.</td></tr>
+    </tbody>
+  </table>
+  <p><a href="https://github.com/sthakuri/PaperCow#privacy">Every service, and when it is used</a></p>
+</section>
+
+<section id="download">
+  <h2>Download</h2>
+  <div class="cols">
+    <div>
+      <h3>Windows 10 or 11, 64-bit</h3>
+      <p><a class="btn solid" href="https://github.com/sthakuri/PaperCow/releases/download/v0.1.0/papercow-0.1.0-windows-x64.zip">Download version 0.1.0 (19 MB)</a></p>
+      <ol>
+        <li>Unzip the file.</li>
+        <li>Open <code>papercow.exe</code>. There is nothing to install.</li>
+        <li>Paste a DOI, arXiv ID, link or title, or drop a PDF on the window.</li>
+      </ol>
+      <p>The app isn’t code-signed, so Windows may warn about an unknown publisher. To go on, choose <b>More info</b>, then <b>Run anyway</b>. You can compare the file with its <a href="https://github.com/sthakuri/PaperCow/releases/download/v0.1.0/SHA256SUMS.txt">SHA-256 checksum</a> first.</p>
+    </div>
+    <div id="source">
+      <h3>macOS and Linux</h3>
+      <p>There is no ready-made app yet, so you build it from the source. PaperCow then opens in your browser. You need Git, <a href="https://rustup.rs">Rust 1.92 or newer</a>, and a C compiler: the Xcode tools on macOS, or <code>build-essential</code> on Linux.</p>
+      <pre tabindex="0" aria-label="Commands to build PaperCow"><code>git clone https://github.com/sthakuri/PaperCow.git
+cd PaperCow
+cargo run --release</code></pre>
+      <p>The first build takes several minutes. The same commands work on Windows, with the Visual Studio Build Tools as the compiler.</p>
+    </div>
+  </div>
+  <p><a href="https://github.com/sthakuri/PaperCow/releases">All versions and release notes</a></p>
+
+  <h3>Optional keys</h3>
+  <p>PaperCow works without any keys. You can add these in Settings:</p>
+  <ul>
+    <li><b>OpenAlex</b> (free) raises the number of lookups you can make each day. Get this one first.</li>
+    <li><b>Semantic Scholar</b> (free, on request) makes similar papers and citation quotes load more reliably.</li>
+    <li><b>An AI model</b> gives real chat answers, explanations and translations. With Claude, you pay Anthropic for what you use.</li>
+  </ul>
+</section>
+
+<section id="limits">
+  <h2>Before you rely on it</h2>
+  <ul>
+    <li><b>This is an early version.</b> Save a backup now and then, in Settings.</li>
+    <li><b>A checked quote proves that the words are in the PDF</b>, not that the AI understood them.</li>
+    <li><b>Some publishers block downloads.</b> Save the PDF yourself and add it.</li>
+    <li><b>Tables and scanned text can contain mistakes.</b> Compare the numbers with the page.</li>
+  </ul>
+  <p><a href="https://github.com/sthakuri/PaperCow#know-the-limits">The full list of limits</a></p>
+</section>
+
+<section id="contribute">
+  <h2>Help make it better</h2>
+  <p>PaperCow is developed in the open on GitHub. You need a free GitHub account for each of these.</p>
+  <div class="ways">
+    <div>
+      <h3>Ask for a feature</h3>
+      <p>Say what you are trying to do and where PaperCow falls short. You don’t need to know how it should be built.</p>
+      <p><a class="btn" href="https://github.com/sthakuri/PaperCow/issues/new?template=feature_request.yml">Request a feature</a></p>
+    </div>
+    <div>
+      <h3>Report a problem</h3>
+      <p>Describe what you did, what happened, and what you expected. A DOI helps if it concerns one paper.</p>
+      <p><a class="btn" href="https://github.com/sthakuri/PaperCow/issues/new?template=bug_report.yml">Report a problem</a></p>
+    </div>
+    <div>
+      <h3>Send a change</h3>
+      <p>Pull requests are welcome, for code or for the documentation. For anything large, open a feature request first.</p>
+      <p><a class="btn" href="https://github.com/sthakuri/PaperCow/blob/main/CONTRIBUTING.md">How to contribute</a></p>
+    </div>
+  </div>
+  <p><a href="https://github.com/sthakuri/PaperCow/issues">See what others have asked for</a></p>
+</section>
+</main>
+
+<footer>
+  <p>PaperCow is free software under the <a href="https://github.com/sthakuri/PaperCow/blob/main/LICENSE">MIT license</a>. This page sets no cookies and has no trackers.</p>
+  <p>The papers shown are open access under CC BY: <a href="https://doi.org/10.1371/journal.pbio.1002106">Head and others, 2015</a> and <a href="https://doi.org/10.1371/journal.pone.0072467">Harris and others, 2013</a>. The typeface is Atkinson Hyperlegible Next, under the <a href="fonts/LICENSE">SIL Open Font License</a>.</p>
+</footer>
+</body>
+</html>

@@ -10,6 +10,10 @@ A research-paper reader written in Rust: the PDF on the right, everything around
 
 ## Start
 
+**Windows:** download the [latest release](https://github.com/sthakuri/PaperCow/releases/latest), unzip it and open `papercow.exe`. There is nothing to install.
+
+**macOS and Linux, or to build it yourself:**
+
 You need Rust 1.92 or newer ([rustup.rs](https://rustup.rs)) and a C compiler (Xcode tools on macOS, `build-essential` on Linux, Visual Studio Build Tools on Windows).
 
 ```
@@ -201,11 +205,16 @@ web/ocr.js        text recognition, run in the window with Tesseract
 web/tables.js     rows and columns of a table, from word positions
 web/figures.js, terms.js, explain.js, notes.js, cite.js, follow.js, review.js, meta.js, organize.js, backup.js  one per feature
 assets/           the Windows program icon
+docs/             the website, papercow.org
 tests/e2e.rs      full run against stand-in services
 tests/tables.mjs  reading tables
 ```
 
 `cargo test` runs offline. The table reader has its own test, which needs Node.js: `node --test tests/tables.mjs`.
+
+## Contributing
+
+[Request a feature](https://github.com/sthakuri/PaperCow/issues/new?template=feature_request.yml), [report a problem](https://github.com/sthakuri/PaperCow/issues/new?template=bug_report.yml), or send a pull request: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licenses
 
