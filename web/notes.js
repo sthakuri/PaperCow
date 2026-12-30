@@ -1,7 +1,8 @@
 // Highlights and notes: the pop-ups over the PDF and the Notes panel.
-import { S, say, go, popAt, hidePop, markPages } from "./app.js";
+import { S, say, go, popAt, hidePop, markPages, picture } from "./app.js";
 import { api, el, fill, pageChip } from "./ui.js";
 import { citeDialog } from "./cite.js";
+import { explain } from "./explain.js";
 
 const COLORS = { yellow: "Yellow", green: "Green", blue: "Blue", pink: "Pink" };
 let lastColor = "yellow";
@@ -17,6 +18,9 @@ const change = async (path, body, method) => {
   const id = S.id;
   try { const d = await api(`/papers/${id}/notes${path}`, body, method); took(id, d); return d; } catch (e) { say(e.message, true); return null; }
 };
+
+/** Add a highlight with a note. Resolves to null when it could not be saved. */
+export const addNote = (n) => change("", n);
 
 export async function loadNotes() {
   const id = S.id;
@@ -41,9 +45,11 @@ export function offerHighlight(parts, x, y) {
     return first;
   };
   const copy = async () => { try { await navigator.clipboard.writeText(parts.map((p) => p.quote).join(" ")); hidePop(); } catch { say("Copying was blocked", true); } };
+  const ask = (mode) => () => { const image = mode === "explain" ? picture() : ""; getSelection().removeAllRanges(); hidePop(); explain(parts, image, mode); };
+  const button = (label, onclick) => el("button", { class: "btn", onpointerdown: (e) => e.preventDefault(), onclick }, label);
   popAt(x, y, "Highlight", "slim", swatches(null, save),
-    el("button", { class: "btn", onpointerdown: (e) => e.preventDefault(), onclick: async () => { const n = await save(lastColor); if (n) openMark(n, x, y); } }, "Add a note"),
-    el("button", { class: "btn", onpointerdown: (e) => e.preventDefault(), onclick: copy }, "Copy"));
+    button("Add a note", async () => { const n = await save(lastColor); if (n) openMark(n, x, y); }), button("Copy", copy),
+    button("Explain", ask("explain")), button("Translate", ask("translate")));
 }
 
 /** A highlight was clicked. */

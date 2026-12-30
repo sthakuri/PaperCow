@@ -100,6 +100,12 @@ async fn claude(h: HeaderMap, Json(b): Json<Value>) -> Response {
     if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer test-key") { return (StatusCode::UNAUTHORIZED, Json(json!({"error": {"message": "bad key"}}))).into_response() }
     if h.get("anthropic-version").is_none() || b.get("temperature").is_some() { return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "bad request"}}))).into_response() }
     if b["stream"] == true {
+        // A picture comes before the text it goes with.
+        if let Some(l) = b["messages"].as_array().unwrap().last().unwrap()["content"].as_array() {
+            let ok = l[0]["type"] == "image" && l[0]["source"] == json!({"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}) && l[1]["type"] == "text" && l[1]["text"].as_str().unwrap().contains("<passage>\nfinds hot loops\n</passage>");
+            let s = format!("data: {}\n\ndata: {{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"end_turn\"}}}}\n\n", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": if ok { "Saw the picture [p. 1]." } else { "Wrong request." }}}));
+            return ([("content-type", "text/event-stream")], s).into_response();
+        }
         let parts = ["It uses trace-based compilation [p. 1]. The authors say \"We present a trace-based compilation ", "technique for dynamic languages\" [p. 1].\n\n- **Gap:** they never say \"this works for every program ever written\"."];
         let mut s = String::from("event: message_start\ndata: {\"type\":\"message_start\"}\n\n");
         for p in parts { s += &format!("event: content_block_delta\ndata: {}\n\n", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": p}})) }
@@ -110,6 +116,9 @@ async fn claude(h: HeaderMap, Json(b): Json<Value>) -> Response {
     for k in b["output_config"]["format"]["schema"]["required"].as_array().unwrap() { out.insert(k.as_str().unwrap().into(), json!([])); }
     if b["output_config"]["format"]["schema"]["required"] == json!(["items"]) {
         return Json(json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": json!({"items": [{"n": 1, "stance": "supports", "sentence": 1, "reason": "Builds on its trace trees"}]}).to_string()}]})).into_response();
+    }
+    if b["output_config"]["format"]["schema"]["required"] == json!(["symbols"]) {
+        return Json(json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": json!({"symbols": [{"symbol": "t", "meaning": "a trace", "quote": "where t is the length of a trace"}, {"symbol": "q", "meaning": "made up", "quote": "q is nowhere in this paper"}]}).to_string()}]})).into_response();
     }
     out.insert("summary".into(), json!("A summary."));
     out.insert("search_phrase".into(), json!("tracing JIT"));
@@ -190,6 +199,9 @@ fn mock(base: String, pdf: Vec<u8>) -> Router {
             Json(json!({"full_name": "example/tracer", "size": 640, "stargazers_count": 1200, "archived": false, "pushed_at": "2026-11-02T00:00:00Z"})).into_response()
         }))
         .route("/search/repositories", get(|| async { Json(json!({"items": [{"full_name": "example/tracer", "html_url": "https://github.com/example/tracer", "description": "A tracing JIT", "stargazers_count": 1200, "language": "Rust", "pushed_at": "2026-11-02T00:00:00Z"}]})) }))
+        .route("/{lang}/4.0.0_best_int/{file}", get(|Path((lang, file)): Path<(String, String)>| async move {
+            if (lang.as_str(), file.as_str()) == ("deu", "deu.traineddata.gz") { vec![0x1f_u8, 0x8b, 1, 2].into_response() } else { "a web page".into_response() }
+        }))
         .route("/v1/messages", post(claude))
         .route("/files/paper.pdf", get(move || async move { ([("content-type", "application/pdf")], pdf) }))
         .route("/landing", get(|| async { ([("content-type", "text/html")], r#"<html><meta name="citation_doi" content="10.1145/1542476.1542528"></html>"#) }))
@@ -238,7 +250,7 @@ async fn start(port: u16) -> (String, tempfile::TempDir, Running, String) {
 async fn launch(port: u16, dir: &std::path::Path, up: &str) -> (String, Running) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_papercow"));
     c.args(["--no-open", "--port", &port.to_string(), "--data-dir"]).arg(dir).stdout(Stdio::null()).env("PAPERCOW_ALLOW_LOCAL", "1").env("NO_PROXY", "127.0.0.1");
-    for k in ["OPENALEX", "S2", "ARXIV_API", "ARXIV_WEB", "CROSSREF", "GOOGLE_NEWS", "HN", "GITHUB", "GITLAB", "ZENODO", "HF", "OSF", "ANTHROPIC", "ZOTERO"] { c.env(format!("PAPERCOW_{k}_URL"), up); }
+    for k in ["OPENALEX", "S2", "ARXIV_API", "ARXIV_WEB", "CROSSREF", "GOOGLE_NEWS", "HN", "GITHUB", "GITLAB", "ZENODO", "HF", "OSF", "ANTHROPIC", "ZOTERO", "OCR_DATA"] { c.env(format!("PAPERCOW_{k}_URL"), up); }
     for k in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENALEX_API_KEY", "S2_API_KEY", "ZOTERO_API_KEY"] { c.env_remove(k); }
     let run = Running(c.spawn().unwrap());
     let base = format!("http://127.0.0.1:{port}/api");
@@ -386,7 +398,7 @@ async fn opens_a_doi_and_fills_every_panel() {
 
 #[tokio::test]
 async fn ai_answers_are_checked_against_the_pdf() {
-    let (b, _d, _r, _) = start(7492).await;
+    let (b, d, _r, _) = start(7492).await;
     let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(sample_pdf()).file_name("x.pdf"));
     let v: Value = client().post(format!("{b}/upload")).header("x-papercow", "1").multipart(form).send().await.unwrap().json().await.unwrap();
     assert_eq!(v["paper"]["matched"], true, "an uploaded PDF is recognised by its title: {v}");
@@ -395,6 +407,8 @@ async fn ai_answers_are_checked_against_the_pdf() {
     let (_, s) = p(format!("{b}/settings"), json!({"provider": "anthropic", "anthropic_key": "test-key"})).await;
     assert_eq!(s["ai_ready"], true);
     assert!(!s.to_string().contains("test-key"), "keys never go back to the page");
+    #[cfg(not(unix))]
+    let _ = &d;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -433,6 +447,61 @@ async fn ai_answers_are_checked_against_the_pdf() {
     let (st, e) = p(format!("{u}/chat"), json!({"input": "Again?"})).await;
     assert_eq!(st, 400);
     assert!(e["error"].as_str().unwrap().contains("did not accept your key"));
+}
+
+/// Figures, terms, explaining a passage, and text recognition.
+#[tokio::test]
+async fn helps_with_reading() {
+    let (b, d, _r, _) = start(7490).await;
+    let send = |u: String, pdf: Vec<u8>| async move {
+        let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(pdf).file_name("x.pdf"));
+        client().post(u).header("x-papercow", "1").multipart(form).send().await.unwrap().json::<Value>().await.unwrap()
+    };
+    let v = send(format!("{b}/upload"), make_pdf(&[&["A paper about nothing in particular", "We study just-in-time (JIT) compilers, and a tracing JIT finds hot loops.", "Let us say more, where t is the length of a trace.", "Figure 1: How the parts fit together.",
+        "This paragraph is here so that the page has enough text to be read properly by the tool.", "More of the same follows, only to make the paper long enough for a model to read through it.", "It keeps on for one more line, and then for another, until there is enough of it to go by.", "Table 1. Speedups by program."], &["", "3"]])).await;
+    let u = format!("{b}/papers/{}", v["paper"]["id"]);
+    assert_eq!((&v["scan"]["blank"], &v["scan"]["read"]), (&json!([2]), &json!([])), "{v}");
+
+    let f = g(format!("{u}/figures")).await;
+    assert_eq!((f["items"][0]["label"].as_str(), f["items"][1]["kind"].as_str()), (Some("Figure 1"), Some("table")), "{f}");
+    let t = g(format!("{u}/terms")).await;
+    assert_eq!((t["abbreviations"][0]["long"].as_str(), t["symbols"][0]["symbol"].as_str(), t["mode"].as_str()), (Some("just-in-time"), Some("t"), Some("rules")), "{t}");
+
+    // Without a model, the paper's own words help.
+    let ask = |mode: &str| json!({"passage": "a tracing JIT", "page": 1, "mode": mode, "language": "German"});
+    let (st, e) = p(format!("{u}/explain"), ask("explain")).await;
+    assert_eq!((st, e["meta"]["terms"][0]["short"].as_str()), (200, Some("JIT")), "{e}");
+    assert_eq!(p(format!("{u}/explain"), json!({"passage": " ", "page": 1, "mode": "explain"})).await.0, 400);
+    assert_eq!(p(format!("{u}/explain"), json!({"passage": "x", "page": 1, "mode": "explain", "image": "\"}"})).await.0, 400);
+
+    // Text recognition: the page sends the words it read.
+    let words = json!({"page": 2, "total": 2, "lang": "eng", "confidence": 91.5, "lines": [{"h": 0.012, "words": [["Zebras", 0.1, 0.2, 0.3], ["graze", 0.21, 0.3, 0.3], ["on the open plains", 0.31, 0.5, 0.3]]}]});
+    assert_eq!(p(format!("{u}/ocr"), words.clone()).await.0, 200);
+    let v = g(u.clone()).await;
+    assert_eq!((&v["scan"]["blank"], &v["scan"]["read"]), (&json!([]), &json!([2])), "{v}");
+    assert_eq!(g(format!("{b}/search?q=zebra")).await["items"].as_array().unwrap().len(), 1);
+    assert_eq!(g(format!("{u}/ocr")).await["2"][0]["words"][1][0], "graze");
+    let data = |l: &str| client().get(format!("{b}/ocr/{l}.traineddata.gz")).send();
+    assert!(data("eng").await.unwrap().bytes().await.unwrap().len() > 1_000_000, "English comes with the program");
+    assert_eq!(data("deu").await.unwrap().bytes().await.unwrap().len(), 4);
+    assert!(d.path().join("ocr").join("deu.traineddata.gz").exists(), "and is kept");
+    assert_eq!(data("fra").await.unwrap().status(), 400, "a web page is not language data");
+    assert_eq!(data("..%2Fsettings").await.unwrap().status(), 400);
+
+    p(format!("{b}/settings"), json!({"provider": "anthropic", "anthropic_key": "test-key"})).await;
+    let (_, t) = p(format!("{u}/terms"), json!({})).await;
+    assert_eq!((t["mode"].as_str(), t["symbols"][0]["page"].as_u64()), (Some("ai"), Some(1)), "{t}");
+    assert!(t["symbols"][1]["page"].is_null(), "an invented quote has no page");
+    let stream = |v: Value| { let u = u.clone(); async move { client().post(format!("{u}/explain")).header("x-papercow", "1").json(&v).send().await.unwrap().text().await.unwrap() } };
+    let e = stream(json!({"passage": "finds hot loops", "page": 1, "mode": "explain", "image": "iVBORw0K"})).await;
+    assert!(e.contains("Saw the picture") && e.contains("event: done"), "{e}");
+    assert!(stream(ask("translate")).await.contains("event: done"));
+    assert!(g(format!("{u}/chat")).await["messages"].as_array().unwrap().is_empty(), "explaining leaves the chat alone");
+
+    // Another PDF: what was read from the old one is gone.
+    let v = send(format!("{u}/pdf"), sample_pdf()).await;
+    assert_eq!(v["scan"]["read"], json!([]), "{v}");
+    assert_eq!(g(format!("{u}/terms")).await["mode"], "rules");
 }
 
 #[tokio::test]

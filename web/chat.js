@@ -1,5 +1,6 @@
 import { S, say, go } from "./app.js";
 import { api, el, fill, pageChip, plural } from "./ui.js";
+import { scanBar } from "./ocr.js";
 
 const IDEAS = ["What problem does this paper solve, and how?", "How were the experiments run, and are the comparisons fair?", "What are the weakest points of the evaluation?", "What did the authors leave for future work?"];
 
@@ -16,6 +17,7 @@ export async function renderChat(box) {
   if (S.paper.text_chars < 500) {
     note.textContent = S.paper.has_pdf ? "This PDF has no readable text, so chat can’t work with it." : "Add the PDF to chat with this paper.";
     input.disabled = send.disabled = true;
+    note.after(scanBar());
     return;
   }
   const down = () => { box.scrollTop = box.scrollHeight; };
@@ -81,6 +83,7 @@ export async function* events(body) {
   }
 }
 
+export { draw as drawAnswer };
 function draw(n, { role, text, meta }) {
   if (role === "user") return fill(n, text);
   fill(n, markdown(text));

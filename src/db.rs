@@ -51,6 +51,9 @@ pub fn open(dir: &Path) -> Result<Connection> {
             paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, PRIMARY KEY(collection_id, paper_id));
          CREATE TABLE IF NOT EXISTS paper_tags(
             paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, tag TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(paper_id, tag));
+         CREATE TABLE IF NOT EXISTS ocr(
+            paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, page INTEGER NOT NULL, lang TEXT NOT NULL,
+            confidence REAL NOT NULL, lines TEXT NOT NULL, PRIMARY KEY(paper_id, page));
          CREATE TABLE IF NOT EXISTS reading(paper_id INTEGER PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE, status TEXT NOT NULL);
          CREATE VIRTUAL TABLE IF NOT EXISTS note_words USING fts5(quote, note, tokenize='porter unicode61');
          CREATE TRIGGER IF NOT EXISTS note_added AFTER INSERT ON notes BEGIN
@@ -180,6 +183,7 @@ pub fn set_analysis(c: &Connection, id: i64, a: &Value) -> Result<()> {
 pub fn set_text(c: &mut Connection, id: i64, pages: &[String]) -> Result<()> {
     let t = c.transaction()?;
     t.execute("UPDATE papers SET has_pdf=1, pages=?2, analysis=NULL WHERE id=?1", params![id, serde_json::to_string(pages)?])?;
+    t.execute("DELETE FROM extras WHERE paper_id=?1 AND kind='symbols'", [id])?;
     t.execute("DELETE FROM chunks WHERE paper_id=?1", [id])?;
     for (i, p) in pages.iter().enumerate() {
         for ch in chunk(p, 1200) {

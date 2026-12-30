@@ -11,12 +11,16 @@ import { followButton, followingView, updatesBar } from "./follow.js";
 import { reviewsView, reviewView } from "./review.js";
 import { view, scope, filterBar, organize, chips, NONE } from "./organize.js";
 import { restoreButton } from "./backup.js";
+import { figuresView } from "./figures.js";
+import { termsView } from "./terms.js";
+import { explainView } from "./explain.js";
+import { noText, scanBar } from "./ocr.js";
 
 const $ = (id) => document.getElementById(id);
 export const S = { id: 0, paper: null, watch: null, preprint: false, notes: [], tab: "overview", data: {} };
 
 const TABS = [
-  ["paper", "Paper"], ["overview", "Overview"], ["notes", "Notes"], ["chat", "Chat"], ["method", "Method"], ["score", "Score"], ["checks", "Checks"],
+  ["paper", "Paper"], ["overview", "Overview"], ["notes", "Notes"], ["chat", "Chat"], ["figures", "Figures"], ["terms", "Terms"], ["method", "Method"], ["score", "Score"], ["checks", "Checks"],
   ["references", "References"], ["citations", "Cited by"], ["similar", "Similar"], ["people", "People"],
   ["timeline", "Timeline"], ["news", "News"], ["activity", "Current work"],
 ];
@@ -62,10 +66,11 @@ function choose(list, then) {
   d.showModal();
 }
 
-function show(r) {
+export function show(r) {
   const same = S.id === r.paper.id;
-  Object.assign(S, { id: r.paper.id, paper: r.paper, watch: r.watch, labels: r.labels, preprint: r.preprint, notes: r.notes || [], data: {} });
+  Object.assign(S, { id: r.paper.id, paper: r.paper, watch: r.watch, labels: r.labels, preprint: r.preprint, scan: r.scan, notes: r.notes || [], data: {} });
   if (!same) S.tab = "overview";
+  if (S.tab.startsWith("author:")) S.tab = "people";
   $("library").hidden = true;
   $("desk").hidden = false;
   document.title = r.paper.work.title + " | PaperCow";
@@ -304,7 +309,7 @@ export function toPage(page, quote) {
 }
 
 /** Load a panel's data once, then draw it. Ignores answers that arrive after the user moved on. */
-async function load(box, key, path, draw, label = "Loading…") {
+export async function load(box, key, path, draw, label = "Loading…") {
   const id = S.id, tab = S.tab;
   const here = () => S.id === id && S.tab === tab;
   if (S.data[key]) return draw(S.data[key]);
@@ -326,7 +331,7 @@ function fetchOnce(id, key, path) {
 const warnings = (d) => (d.warnings || []).length ? el("div", { class: "warn small" }, d.warnings.map((w) => el("p", {}, w))) : null;
 const list = (items, opt) => el("ul", { class: "works" }, items.map((w) => work(w, { open: () => openPaper(openKey(w)), author: showAuthor, ...opt })));
 
-const VIEWS = { overview, notes: notesView, chat: (b) => renderChat(b), method, score, checks, references, citations, similar, people, timeline, news, activity };
+const VIEWS = { overview, notes: notesView, chat: (b) => renderChat(b), figures: figuresView, terms: termsView, explain: explainView, method, score, checks, references, citations, similar, people, timeline, news, activity };
 
 function overview(box) {
   const p = S.paper, w = p.work;
@@ -339,7 +344,7 @@ function overview(box) {
   const newer = el("div");
   if (S.preprint) fetchOnce(S.id, "published", "published").then((d) => { if (d.work && newer.isConnected) fill(newer, publishedNote(d.work)); }).catch(() => {});
   box.append(...[
-    flags, newer,
+    flags, scanBar(), newer,
     el("h1", {}, w.title || "Untitled"),
     labelRow(),
     el("div", { class: "names" }, w.authors.map((a) => a.id ? el("button", { class: "text", onclick: () => showAuthor(a.id) }, a.name) : el("span", {}, a.name))),
@@ -438,7 +443,7 @@ export const LABEL = {
 };
 function method(box) {
   box.append(el("h2", {}, "How the study was done"));
-  if (S.paper.text_chars < 500) return box.append(el("p", { class: "warn" }, S.paper.has_pdf ? "This PDF has no readable text (it may be a scan), so its method can’t be read." : "Add the PDF to see the method."));
+  if (S.paper.text_chars < 500) return box.append(noText("Add the PDF to see the method."));
   load(box, "method", "method", (d) => {
     const ai = d.mode === "ai";
     const btn = el("button", { class: ai ? "btn" : "solid", onclick: async () => {
@@ -806,7 +811,9 @@ async function loadPdf() {
         el("button", { class: "btn", onclick: async () => { say("Looking for a free copy…"); try { await reload(api(`/papers/${p.id}/fetch-pdf`, {})); say(""); } catch (e) { say(e.message, true); } } }, "Try to download it"),
         safeUrl(p.work.landing) && el("a", { href: p.work.landing, target: "_blank", rel: "noopener noreferrer" }, "Publisher’s page")));
   }
-  try { await reader.open(`/api/papers/${p.id}/pdf?t=${p.text_chars}`, p.text_chars < 500, { max: p.printed_refs, round: p.cite_style === "(" }); } catch (e) { say("The PDF could not be displayed: " + e.message, true); }
+  const words = S.scan.read.length ? await api(`/papers/${p.id}/ocr`).catch(() => ({})) : {};
+  if (S.paper !== p) return;
+  try { await reader.open(`/api/papers/${p.id}/pdf?t=${p.text_chars}`, p.text_chars < 500, { max: p.printed_refs, round: p.cite_style === "(" }, words); } catch (e) { say("The PDF could not be displayed: " + e.message, true); }
   const j = S.jumpTo;
   if (j?.id === p.id) { S.jumpTo = null; toPage(j.page, j.quote); }
 }
@@ -814,6 +821,9 @@ async function loadPdf() {
 // ---- reference pop-up ----
 export function hidePop() { $("pop").hidden = true; }
 export const markPages = (notes) => reader.setMarks(notes);
+export const picture = () => reader.picture();
+export const pageNow = () => reader.pageNow();
+export const itemsOf = (page) => reader.items(page);
 /** A small panel next to a point on the screen. */
 export function popAt(x, y, label, cls, ...kids) {
   const pop = $("pop");

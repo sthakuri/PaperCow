@@ -229,6 +229,14 @@ a.btn{color:inherit;text-decoration:none;display:inline-block}
 .steps .row{margin-top:.5rem}
 .steps input:not([type=file]){flex:0 1 16rem}
 
+.ocrBar:empty{display:none}
+.ocrBar .warn{display:grid;gap:.5rem;justify-items:start}
+.ocrBar progress{width:100%;accent-color:var(--future)}
+.ocrBar details>*+*{margin-top:.4rem}
+.grab{max-height:50vh;overflow:auto;margin:.6rem 0 1rem}
+.facts dt strong{color:var(--ink);overflow-wrap:anywhere}
+#pop.slim{flex-wrap:wrap;max-width:calc(100vw - 1rem)}
+
 @media(max-width:900px){
  .top{flex-wrap:wrap}.top form{order:5;flex-basis:100%;max-width:none}
  #desk{display:flex;flex-direction:column}

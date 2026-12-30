@@ -104,6 +104,7 @@ pub async fn sort_with_ai(app: &App, p: &Paper) -> Result<Value> {
             `sentence` is the number of the sentence that decided it. `reason` says why in at most 15 plain words.".into(),
         paper: format!("<target title=\"{}\"/>\n<entries>\n{entries}</entries>", p.work.title.replace('"', "'")),
         messages: vec![("user".into(), "Sort these citations.".into())],
+        image: None,
     };
     let raw = llm::json(app, &prompt, &schema).await?;
     let mut items = Map::new();

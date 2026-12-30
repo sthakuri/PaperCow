@@ -134,6 +134,7 @@ pub fn ask_prompt(app: &App, papers: &[Paper], question: &str, history: &[(Strin
             Write plainly and get to the point. Use short paragraphs, lists, or a small table.{cut}", papers.len()),
         paper: text,
         messages,
+        image: None,
     }, whole))
 }
 

@@ -56,6 +56,14 @@ Then, in your library, choose **Link a Zotero collection**. Pick the library fir
 
 PaperCow only reads from Zotero; it never changes your Zotero library. Items it cannot find are listed after the sync and tried again next time. A paper you remove from PaperCow is not brought back by a later sync.
 
+## Reading a paper
+
+**Explain or translate a passage.** Select text in the PDF and choose **Explain** or **Translate**. The answer uses the rest of the paper as context, and you can save it as a note. This needs an AI model; without one, you get the abbreviations in the passage and related passages from the paper.
+
+**Copy a table.** In the Figures panel, choose **Get as CSV** under a table, compare the result with the page, then copy or save it.
+
+**Read a scan.** When a PDF has pages without text, its Overview offers **Recognize the text**. Afterwards you can search, highlight and chat with it like any other paper. This runs on your computer and takes several seconds a page; keep PaperCow open while it works. English is built in. Other languages are downloaded the first time you use them.
+
 ## Working across your library
 
 On the library page:
@@ -109,6 +117,8 @@ On a computer where PaperCow has no settings yet, the restore also brings your o
 | Overview | Details, abstract, citation, chart of older and newer connected papers | OpenAlex, arXiv |
 | Notes | Your highlights and notes. Select text in the PDF to add one; export as Markdown for Obsidian, Logseq or any editor | You |
 | Chat | Answers with page links; quotes checked against the PDF | Your AI model. Without one: best-matching passages |
+| Figures | Every figure and table with its caption, and a link to its page. Tables can be copied or saved as CSV | Rules, no AI |
+| Terms | Abbreviations and symbols, with the page that explains each | Rules; your AI model finds more symbols |
 | Method | Research questions, method, data, test setup, validation, results, limits, future work | Your AI model, or built-in rules |
 | Score | 12 checks with visible reasons and weights you can change | Rules in `src/score.rs`, no AI |
 | Checks | Retractions, corrections and expressions of concern, for the paper and the papers it cites; p-values recomputed from the reported tests, and impossible means (GRIM); code and data statements, and whether the links still work | Crossref (with Retraction Watch), OpenAlex; rules in `src/statcheck.rs`, no AI; GitHub, GitLab, Zenodo, OSF, Hugging Face |
@@ -126,7 +136,9 @@ On a computer where PaperCow has no settings yet, the restore also brings your o
 - **Without an AI model, Method uses text patterns.** It finds the right area more often than the right sentence.
 - **A checked quote proves the words are in the PDF.** It does not prove the AI understood them.
 - **Some publishers block downloads.** Save the PDF yourself and add it; everything else still works.
-- **Scanned PDFs** can be read on screen, but chat and method need real text.
+- **Text recognition makes mistakes**, most often in formulas, small print, tables and poor scans. Check numbers and quotes against the page. For recognized pages, "checked against the PDF" means checked against the recognized text. Pages scanned sideways are only read if the PDF marks them as rotated.
+- **Tables are read from where the words sit on the page.** Merged cells and cells with several lines can end up in the wrong place, and tables that are pictures can't be read until their text is recognized.
+- **Figures and terms are found by their wording**, such as "Figure 1:" or "support vector machine (SVM)". Unusual forms are missed.
 - **The statistics check reads only results written out in the text**, in the usual form such as `t(28) = 2.20, p = .04`. Tables are not read. A mismatch is often a typo. The GRIM check only applies to whole-number data, such as answers to a single question.
 - **Notices are only as complete as Crossref.** A retraction the publisher never registered, and Retraction Watch hasn't recorded, won't show up.
 - **Sorting citations by word rules is rough.** It misses most disagreement and can't always tell which paper a sentence is about. "Sort with AI" does better, but read the sentence before relying on it.
@@ -136,14 +148,14 @@ On a computer where PaperCow has no settings yet, the restore also brings your o
 - **Following depends on OpenAlex.** A new paper shows up once OpenAlex lists it, usually days after it appears. Only papers dated within about the last year count as new, and at most 100 are looked at per check.
 - **A published version can be missed** when its title changed and neither arXiv nor Crossref links the two.
 - **Citations are only as good as the public record.** Check names, capitals and page numbers before you submit. Formatted styles are plain text, without italics.
-- **Highlights are kept by PaperCow, not written into the PDF.** They need readable text, so scans can't be highlighted.
+- **Highlights are kept by PaperCow, not written into the PDF.** Scans need their text recognized first.
 - **Reviews take two screeners at most**, and each record counts as one report and one study.
 - **Backups are made only when you ask.** There is no automatic backup.
 - **Author profiles** are built automatically by OpenAlex and sometimes mix up people with the same name.
 
 ## Privacy
 
-The library, PDFs, notes, reviews, chats and keys stay in one folder on your computer (shown in Settings; on Windows, `%APPDATA%\papercow\data`). The server accepts connections from this computer only. Paper titles, IDs and topics go to the services above. The Checks tab visits the code and data links printed in the paper, and asks Crossref about the DOIs of its references. What you follow is looked up at OpenAlex, and preprints also at arXiv and Crossref, without you pressing anything; turn this off in Settings. With the Zotero web library, your Zotero key goes only to zotero.org. The paper's text goes only to the AI provider you choose, and only when you chat or press "Read with AI".
+The library, PDFs, notes, reviews, chats and keys stay in one folder on your computer (shown in Settings; on Windows, `%APPDATA%\papercow\data`). The server accepts connections from this computer only. Paper titles, IDs and topics go to the services above. The Checks tab visits the code and data links printed in the paper, and asks Crossref about the DOIs of its references. What you follow is looked up at OpenAlex, and preprints also at arXiv and Crossref, without you pressing anything; turn this off in Settings. With the Zotero web library, your Zotero key goes only to zotero.org. The paper's text goes only to the AI provider you choose, and only when you ask for something that uses it, such as chat, "Read with AI" or Explain. With Claude, Explain also sends a picture of the passage you selected, so that formulas are read correctly. Text recognition runs on your computer; only the data for languages other than English is downloaded, from jsdelivr.net.
 
 ## Code map
 
@@ -152,6 +164,10 @@ src/main.rs       server and routes
 src/desktop.rs    the Windows window (WebView2)
 src/papers.rs     opening papers: ID, link, title or upload
 src/insight.rs    what each panel shows
+src/figures.rs    finding figure and table captions
+src/terms.rs      abbreviations and symbols
+src/explain.rs    explaining or translating a passage
+src/ocr.rs        keeping recognized text, and language data
 src/textscan.rs   headings, sentences, reference list, quote checking
 src/score.rs      the quality score
 src/statcheck.rs  p-values recomputed from reported tests, and the GRIM test
@@ -169,13 +185,16 @@ src/llm.rs        Claude and OpenAI-style models
 src/sources/      one file per outside service
 web/              the interface (no build step, packed into the program)
 web/across.js     the library pages: search, compare, ask, map
-web/notes.js, cite.js, follow.js, review.js, organize.js, backup.js  one per feature
+web/ocr.js        text recognition, run in the window with Tesseract
+web/tables.js     rows and columns of a table, from word positions
+web/figures.js, terms.js, explain.js, notes.js, cite.js, follow.js, review.js, organize.js, backup.js  one per feature
 assets/           the Windows program icon
 tests/e2e.rs      full run against stand-in services
+tests/tables.mjs  reading tables
 ```
 
-`cargo test` runs everything offline.
+`cargo test` runs offline. The table reader has its own test, which needs Node.js: `node --test tests/tables.mjs`.
 
 ## Licenses
 
-PaperCow: MIT. Bundled: [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0) and Atkinson Hyperlegible Next (SIL Open Font License); see `web/vendor`.
+PaperCow: MIT. Bundled: [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0), [Tesseract.js](https://github.com/naptha/tesseract.js) with Tesseract and its English data (Apache 2.0), and Atkinson Hyperlegible Next (SIL Open Font License); see `web/vendor`.

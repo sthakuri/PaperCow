@@ -2,6 +2,27 @@ import { el, norm } from "./ui.js";
 
 const V = new URL("./vendor/pdfjs/", import.meta.url).href;
 
+/** Where PDF.js finds its fonts and decoders. */
+export const SOURCES = { cMapUrl: V + "cmaps/", cMapPacked: true, standardFontDataUrl: V + "standard_fonts/", wasmUrl: V + "wasm/", iccUrl: V + "iccs/" };
+
+/** Give a scanned page the words found by text recognition, in the form PDF.js has for a page's own text.
+ *  Selecting, searching and highlighting then work as for any other page. */
+function withWords(page, lines) {
+  const view = page.getViewport({ scale: 1 }), items = [];
+  const at = (x, y) => view.convertToPdfPoint(x * view.width, y * view.height);
+  for (const { h, words } of lines) words.forEach(([str, x0, x1, base], i) => {
+    // A space reaches to the next word, but the gap between two columns stays one.
+    const next = words[i + 1], end = next && (next[1] - x1) * view.width < 0.7 * h * view.height ? Math.max(x1, next[1]) : x1;
+    const o = at(x0, base), r = at(end, base), u = at(x0, base - h), width = Math.hypot(r[0] - o[0], r[1] - o[1]) || 1, height = Math.hypot(u[0] - o[0], u[1] - o[1]) || 1;
+    items.push({ str: next ? str + " " : str, dir: "ltr", width, height, fontName: "ocr", hasEOL: !next,
+      transform: [((r[0] - o[0]) / width) * height, ((r[1] - o[1]) / width) * height, u[0] - o[0], u[1] - o[1], o[0], o[1]] });
+  });
+  const text = { items, styles: { ocr: { fontFamily: "sans-serif", ascent: 0.8, descent: -0.2, vertical: false } }, lang: null };
+  page.getTextContent = async () => text;
+  page.streamTextContent = () => new ReadableStream({ start(c) { c.enqueue(text); c.close(); } });
+  return page;
+}
+
 /** The PDF viewer: page controls, search, and clickable citations. */
 export async function createReader(pdfjs, $, on) {
   pdfjs.GlobalWorkerOptions.workerSrc = V + "pdf.worker.min.mjs";
@@ -27,14 +48,16 @@ export async function createReader(pdfjs, $, on) {
     doc = task = null;
   }
 
-  async function open(url, needText, style) {
+  async function open(url, needText, style, words = {}) {
     close();
     cites = style;
     const me = turn;
-    task = pdfjs.getDocument({ url, cMapUrl: V + "cmaps/", cMapPacked: true, standardFontDataUrl: V + "standard_fonts/", wasmUrl: V + "wasm/", iccUrl: V + "iccs/" });
+    task = pdfjs.getDocument({ url, ...SOURCES });
     let d;
     try { d = await task.promise; } catch (e) { if (me !== turn) return; throw e; }
     if (me !== turn) return;
+    const plain = d.getPage.bind(d);
+    d.getPage = async (n) => { const p = await plain(n); return words[n] ? withWords(p, words[n]) : p; };
     doc = d;
     linked = false;
     // If the PDF already has clickable citations, use those instead of adding our own.
@@ -177,6 +200,23 @@ export async function createReader(pdfjs, $, on) {
     }
     return out;
   }
+  /** A picture of the selection as base64 PNG, or "" when it runs over several pages. */
+  function picture() {
+    const s = getSelection();
+    if (!s.rangeCount || s.isCollapsed) return "";
+    const range = s.getRangeAt(0), pages = [...$("viewer").querySelectorAll(".page")].filter((p) => { const l = p.querySelector(".textLayer"); return l && range.intersectsNode(l); });
+    const from = pages.length === 1 && pages[0].querySelector("canvas");
+    if (!from) return "";
+    const c = from.getBoundingClientRect(), rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.width < 0.98 * c.width);
+    if (!rects.length) return "";
+    const pad = 8, x0 = Math.max(c.left, Math.min(...rects.map((r) => r.left)) - pad), x1 = Math.min(c.right, Math.max(...rects.map((r) => r.right)) + pad);
+    const y0 = Math.max(c.top, Math.min(...rects.map((r) => r.top)) - pad), y1 = Math.min(c.bottom, Math.max(...rects.map((r) => r.bottom)) + pad);
+    const k = from.width / c.width, w = (x1 - x0) * k, h = (y1 - y0) * k, fit = Math.min(1, 1500 / Math.max(w, h));
+    const out = document.createElement("canvas");
+    out.width = Math.max(1, Math.round(w * fit));
+    out.height = Math.max(1, Math.round(h * fit));
+    try { out.getContext("2d").drawImage(from, (x0 - c.left) * k, (y0 - c.top) * k, w, h, 0, 0, out.width, out.height); return out.toDataURL("image/png").split(",")[1] || ""; } catch { return ""; }
+  }
   let down = false, soon;
   const offer = () => {
     clearTimeout(soon);
@@ -288,5 +328,6 @@ export async function createReader(pdfjs, $, on) {
   let sizing;
   new ResizeObserver(() => { clearTimeout(sizing); sizing = setTimeout(() => { if (doc && viewer.pagesCount && viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width"; }, 120); }).observe(box);
 
-  return { open, close, jump, setMarks };
+  return { open, close, jump, setMarks, picture, pageNow: () => (doc ? viewer.currentPageNumber : 1),
+    items: async (n) => { if (!doc) throw new Error("no PDF"); return (await (await doc.getPage(n)).getTextContent()).items; } };
 }

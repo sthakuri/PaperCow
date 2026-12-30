@@ -1,6 +1,6 @@
 //! Opening papers: from an identifier, a link, a title or an uploaded file.
 
-use crate::{App, db, http, ids::{self, Ident}, model::{Work, squash}, notes, pdf, sources::{arxiv, openalex, plain, s2, zotero}};
+use crate::{App, db, http, ids::{self, Ident}, model::{Work, squash}, notes, ocr, pdf, sources::{arxiv, openalex, plain, s2, zotero}};
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -220,6 +220,7 @@ pub async fn attach(app: &App, id: i64, bytes: Vec<u8>) -> Result<()> {
     std::fs::write(app.pdf_path(id), &bytes)?;
     let pages = pdf::extract(bytes).await.unwrap_or_default();
     let mut c = app.db();
+    ocr::forget(&c, id)?; // read from the old file
     db::set_text(&mut c, id, &pages)?;
     notes::relocate(&c, id, &pages)
 }

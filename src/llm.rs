@@ -11,12 +11,17 @@ pub struct Prompt {
     pub rules: String,
     pub paper: String,
     pub messages: Vec<(String, String)>,
+    /// A PNG in base64 that goes with the last message. Only sent to Claude.
+    pub image: Option<String>,
 }
 
 fn request(app: &App, s: &Settings, p: &Prompt, schema: Option<&Value>, stream: bool) -> Result<reqwest::RequestBuilder> {
     if !s.ai_ready() { bail!("Set up an AI model in Settings first") }
-    let msgs: Vec<Value> = p.messages.iter().map(|(r, t)| json!({"role": r, "content": t})).collect();
+    let mut msgs: Vec<Value> = p.messages.iter().map(|(r, t)| json!({"role": r, "content": t})).collect();
     Ok(if s.provider == Provider::Anthropic {
+        if let (Some(png), Some(last)) = (&p.image, msgs.last_mut()) {
+            last["content"] = json!([{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}}, {"type": "text", "text": last["content"]}]);
+        }
         let mut body = json!({
             "model": s.model, "max_tokens": 16000, "stream": stream, "messages": msgs,
             "system": [{"type": "text", "text": p.rules},

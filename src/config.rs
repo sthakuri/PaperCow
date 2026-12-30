@@ -123,6 +123,8 @@ pub struct Endpoints {
     pub anthropic: String,
     pub zotero: String,
     pub zotero_local: String,
+    /// Data for recognising text in other languages.
+    pub ocr_data: String,
 }
 
 impl Endpoints {
@@ -147,6 +149,7 @@ impl Endpoints {
             zotero: get("ZOTERO", "https://api.zotero.org"),
             // 127.0.0.1, not localhost: Zotero listens on IPv4 only.
             zotero_local: get("ZOTERO_LOCAL", "http://127.0.0.1:23119/api"),
+            ocr_data: get("OCR_DATA", "https://cdn.jsdelivr.net/npm/@tesseract.js-data"),
         }
     }
 }

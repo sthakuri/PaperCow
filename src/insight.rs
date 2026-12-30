@@ -307,6 +307,7 @@ pub async fn method_ai(app: &App, p: &Paper) -> Result<Value> {
             `search_phrase` is two to four words that name the topic, for finding news and recent work."),
         paper: format!("<paper title=\"{}\">\n{text}</paper>", p.work.title.replace('"', "'")),
         messages: vec![("user".into(), "Analyse this paper.".into())],
+        image: None,
     };
     let raw = llm::json(app, &prompt, &schema).await?;
     // Check every quote against the PDF text; the reader sees which ones hold up.
@@ -340,6 +341,7 @@ pub fn chat_prompt(app: &App, p: &Paper, question: &str) -> Result<(Prompt, bool
             Write plainly and get to the point. Use short paragraphs or lists.{part}"),
         paper: format!("<paper title=\"{}\">\n{text}</paper>", p.work.title.replace('"', "'")),
         messages,
+        image: None,
     }, whole))
 }
 

@@ -11,6 +11,8 @@ mod config;
 mod db;
 #[cfg(windows)]
 mod desktop;
+mod explain;
+mod figures;
 mod follow;
 mod http;
 mod ids;
@@ -19,6 +21,7 @@ mod library;
 mod llm;
 mod model;
 mod notes;
+mod ocr;
 mod papers;
 mod pdf;
 mod review;
@@ -28,6 +31,7 @@ mod shelf;
 mod sources;
 mod stance;
 mod statcheck;
+mod terms;
 mod textscan;
 
 use anyhow::{Context, anyhow};
@@ -206,6 +210,11 @@ fn router(app: App) -> Router {
         .route("/api/papers/{id}/fetch-pdf", post(fetch_pdf))
         .route("/api/papers/{id}/match", post(rematch))
         .route("/api/papers/{id}/text", post(add_text))
+        .route("/api/papers/{id}/ocr", get(ocr_layout).post(ocr_page))
+        .route("/api/ocr/{file}", get(ocr_language))
+        .route("/api/papers/{id}/figures", get(figure_list))
+        .route("/api/papers/{id}/terms", get(term_list).post(terms_ai))
+        .route("/api/papers/{id}/explain", post(explain_passage))
         .route("/api/papers/{id}/notes", get(note_list).post(note_add))
         .route("/api/papers/{id}/notes/{note}", post(note_edit).delete(note_delete))
         .route("/api/papers/{id}/notes.md", get(note_file))
@@ -383,7 +392,7 @@ fn one(a: &App, id: i64, notes: Vec<String>) -> Out {
     let q = insight::topic_query(&p);
     let (key, w) = (db::cite_key(&a.db(), id, &p.work)?, &p.work);
     let watched = if w.id.is_empty() { None } else { follow::following(&a.db(), "paper", &w.id)? };
-    let mut v = json!({"paper": p, "notes": notes, "bibtex": cite::bibtex(w, &key), "watch": watched, "labels": shelf::labels_of(&a.db(), id)?, "preprint": p.matched && w.is_preprint()});
+    let mut v = json!({"paper": p, "notes": notes, "bibtex": cite::bibtex(w, &key), "watch": watched, "labels": shelf::labels_of(&a.db(), id)?, "preprint": p.matched && w.is_preprint(), "scan": ocr::state(&a.db(), &p)?});
     v["paper"]["topic_query"] = json!(q);
     v["paper"]["printed_refs"] = json!(textscan::references(&p.pages).len());
     v["paper"]["cite_style"] = json!(textscan::cite_style(&p.pages));
@@ -460,6 +469,68 @@ async fn add_text(State(a): State<App>, Path(id): Path<i64>, Json(t): Json<Pages
     let pages: Vec<String> = t.pages.iter().map(|x| pdf::tidy(x)).collect();
     if pages.iter().map(String::len).sum::<usize>() > p.text_chars { db::set_text(&mut a.db(), id, &pages)? }
     one(&a, id, vec![])
+}
+
+// ---- text recognition ----
+
+async fn ocr_layout(State(a): State<App>, Path(id): Path<i64>) -> Out { Ok(Json(ocr::layout(&a.db(), id)?)) }
+async fn ocr_page(State(a): State<App>, Path(id): Path<i64>, Json(p): Json<ocr::Page>) -> Out {
+    ocr::save(&mut a.db(), id, &p)?;
+    Ok(Json(json!({})))
+}
+/// Language data, asked for by the text recognition as `deu.traineddata.gz`.
+async fn ocr_language(State(a): State<App>, Path(name): Path<String>) -> Out<Response> {
+    let lang = name.strip_suffix(".traineddata.gz").unwrap_or("");
+    let b = match Web::get(&format!("vendor/tesseract/{name}")) { Some(f) if lang == "eng" => f.data.into_owned(), _ => ocr::language(&a, lang).await? };
+    Ok(([(header::CONTENT_TYPE, "application/gzip")], b).into_response())
+}
+
+// ---- figures, terms, explaining ----
+
+async fn figure_list(State(a): State<App>, Path(id): Path<i64>) -> Out { Ok(Json(json!({"items": figures::list(&db::get(&a.db(), id)?.pages)}))) }
+async fn term_list(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    let p = db::get(&a.db(), id)?;
+    Ok(Json(terms::all(&a, &p)?))
+}
+async fn terms_ai(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    let p = db::get(&a.db(), id)?;
+    Ok(Json(terms::symbols_ai(&a, &p).await?))
+}
+/// Streams like the chat. Without a model: what the paper itself says about the words in the passage.
+async fn explain_passage(State(a): State<App>, Path(id): Path<i64>, Json(q): Json<explain::Ask>) -> Out<Response> {
+    explain::check(&q)?;
+    let p = db::get(&a.db(), id)?;
+    if !a.settings().ai_ready() {
+        let hits: Vec<Value> = db::search(&a.db(), id, &q.passage, 6)?.into_iter().filter(|(n, _)| *n != q.page).take(3).map(|(n, t)| json!({"page": n, "text": t})).collect();
+        return Ok(Json(json!({"text": "", "meta": {"mode": "passages", "terms": terms::within(&p.pages, &q.passage), "passages": hits}})).into_response());
+    }
+    let (prompt, whole) = explain::prompt(&a, &p, &q)?;
+    let rx = llm::stream(&a, &prompt).await?;
+    // A translation quotes nothing from the paper word for word.
+    let check = q.mode == "explain";
+    Ok(answer(rx, move |text, problem| json!({"mode": "ai", "whole": whole, "problem": problem, "quotes": if check { insight::check_quotes(&p, text) } else { vec![] }})))
+}
+
+/// Pass a model's answer on as it comes in. `finish` gets the whole text, and why it stopped early if it did, and says what goes with it.
+fn answer(mut rx: tokio::sync::mpsc::Receiver<anyhow::Result<String>>, finish: impl FnOnce(&str, Option<String>) -> Value + Send + 'static) -> Response {
+    let (tx, out) = tokio::sync::mpsc::channel::<Result<Event, std::convert::Infallible>>(64);
+    tokio::spawn(async move {
+        let ev = |k: &str, v: Value| Ok(Event::default().event(k).data(v.to_string()));
+        let (mut text, mut problem) = (String::new(), None);
+        while let Some(x) = rx.recv().await {
+            match x {
+                Ok(t) => { text += &t; if tx.send(ev("delta", json!(t))).await.is_err() { return } }
+                Err(e) => { problem = Some(e.to_string()); break }
+            }
+        }
+        if text.trim().is_empty() {
+            let _ = tx.send(ev("fail", json!(problem.unwrap_or_else(|| "The model sent an empty answer. Try again.".into())))).await;
+            return;
+        }
+        let _ = tx.send(ev("done", finish(&text, problem))).await;
+    });
+    let stream = futures_util::stream::unfold(out, |mut r| async move { r.recv().await.map(|x| (x, r)) });
+    Sse::new(stream).into_response()
 }
 
 // ---- side panels ----
@@ -766,27 +837,11 @@ async fn ask(State(a): State<App>, Json(i): Json<Ask>) -> Out<Response> {
     }
 
     let (prompt, whole) = library::ask_prompt(&a, &papers, &q, &i.history)?;
-    let mut rx = llm::stream(&a, &prompt).await?;
-    let (tx, out) = tokio::sync::mpsc::channel::<Result<Event, std::convert::Infallible>>(64);
-    tokio::spawn(async move {
-        let ev = |k: &str, v: Value| Ok(Event::default().event(k).data(v.to_string()));
-        let (mut text, mut problem) = (String::new(), None);
-        while let Some(x) = rx.recv().await {
-            match x {
-                Ok(t) => { text += &t; if tx.send(ev("delta", json!(t))).await.is_err() { return } }
-                Err(e) => { problem = Some(e.to_string()); break }
-            }
-        }
-        if text.trim().is_empty() {
-            let _ = tx.send(ev("fail", json!(problem.unwrap_or_else(|| "The model sent an empty answer. Try again.".into())))).await;
-            return;
-        }
+    let rx = llm::stream(&a, &prompt).await?;
+    Ok(answer(rx, move |text, problem| {
         let list: Vec<Value> = list.into_iter().zip(whole).map(|(mut v, w)| { v["whole"] = json!(w); v }).collect();
-        let meta = json!({"mode": "ai", "papers": list, "skipped": skipped, "quotes": library::check_quotes(&papers, &text), "problem": problem});
-        let _ = tx.send(ev("done", meta)).await;
-    });
-    let stream = futures_util::stream::unfold(out, |mut r| async move { r.recv().await.map(|x| (x, r)) });
-    Ok(Sse::new(stream).into_response())
+        json!({"mode": "ai", "papers": list, "skipped": skipped, "quotes": library::check_quotes(&papers, text), "problem": problem})
+    }))
 }
 
 // ---- chat ----
@@ -816,31 +871,14 @@ async fn chat(State(a): State<App>, Path(id): Path<i64>, Json(i): Json<Input>) -
     }
 
     let (prompt, whole) = insight::chat_prompt(&a, &p, &q)?;
-    let mut rx = llm::stream(&a, &prompt).await?;
-    let (tx, out) = tokio::sync::mpsc::channel::<Result<Event, std::convert::Infallible>>(64);
-    tokio::spawn(async move {
-        let ev = |k: &str, v: Value| Ok(Event::default().event(k).data(v.to_string()));
-        let (mut text, mut problem) = (String::new(), None);
-        while let Some(x) = rx.recv().await {
-            match x {
-                Ok(t) => { text += &t; if tx.send(ev("delta", json!(t))).await.is_err() { return } }
-                Err(e) => { problem = Some(e.to_string()); break }
-            }
-        }
-        if text.trim().is_empty() {
-            let _ = tx.send(ev("fail", json!(problem.unwrap_or_else(|| "The model sent an empty answer. Try again.".into())))).await;
-            return;
-        }
-        let meta = json!({"mode": "ai", "whole": whole, "quotes": insight::check_quotes(&p, &text), "problem": problem});
-        {
-            let c = a.db();
-            let _ = db::chat_add(&c, id, "user", &q, &json!({}));
-            let _ = db::chat_add(&c, id, "assistant", &text, &meta);
-        }
-        let _ = tx.send(ev("done", meta)).await;
-    });
-    let stream = futures_util::stream::unfold(out, |mut r| async move { r.recv().await.map(|x| (x, r)) });
-    Ok(Sse::new(stream).into_response())
+    let rx = llm::stream(&a, &prompt).await?;
+    Ok(answer(rx, move |text, problem| {
+        let meta = json!({"mode": "ai", "whole": whole, "quotes": insight::check_quotes(&p, text), "problem": problem});
+        let c = a.db();
+        let _ = db::chat_add(&c, id, "user", &q, &json!({}));
+        let _ = db::chat_add(&c, id, "assistant", text, &meta);
+        meta
+    }))
 }
 
 // ---- settings ----
@@ -853,7 +891,7 @@ async fn settings(State(a): State<App>) -> Out {
         "provider": e.provider, "model": s.model, "default_claude_model": config::DEFAULT_CLAUDE_MODEL, "openai_base": s.openai_base, "context_chars": s.context_chars,
         "has": {"openalex_key": !e.openalex_key.is_empty(), "s2_key": !e.s2_key.is_empty(), "anthropic_key": !e.anthropic_key.is_empty(), "openai_key": !e.openai_key.is_empty()},
         "bib_file": s.bib_file, "bib_problem": a.bib_problem.lock().unwrap().clone(), "auto_check": !s.no_auto_check, "restore_pending": backup::pending(&a.dir),
-        "ai_ready": e.ai_ready(), "data_dir": a.dir.display().to_string(),
+        "ai_ready": e.ai_ready(), "ocr_languages": ocr::LANGUAGES, "data_dir": a.dir.display().to_string(),
         "s2_key_refused": !e.s2_key.is_empty() && a.s2_key_refused.load(Ordering::Relaxed),
         "zotero": {"mode": s.zotero_mode, "user": s.zotero_user, "has_key": !e.zotero_key.is_empty(),
                    "group": s.zotero_group, "group_name": s.zotero_group_name,
