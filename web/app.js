@@ -290,7 +290,45 @@ function confirmRemove(p) {
 
 // ---- tabs ----
 function rail() {
-  fill($("rail"), TABS.map(([k, t]) => el("button", { class: k === "paper" ? "paperTab" : "", "data-tab": k, onclick: () => go(k) }, t)));
+  fill($("rail"), TABS.map(([k, t]) => el("button", { class: k === "paper" ? "paperTab" : "", "data-tab": k, onclick: () => go(k) }, t, " ", el("span", { class: "n" }))));
+}
+
+/** The number next to each tab, with what it counts. Tabs not listed, or not known yet, have none. */
+const COUNTS = {
+  notes: (d) => d.notes && [d.notes.notes.length, "highlight or note", "highlights and notes"],
+  figures: (d) => d.figures && [d.figures.items.length, "figure or table", "figures and tables"],
+  terms: (d) => d.terms && [d.terms.abbreviations.length + d.terms.symbols.length, "abbreviation or symbol", "abbreviations and symbols"],
+  score: (d) => d.score?.total != null && [d.score.total, "out of 100", "out of 100"],
+  checks: (d) => (d.notices || !S.paper.matched) && (S.paper.text_chars < 500 ? d.notices : d.stats && d.availability) && [
+    (d.notices ? d.notices.notices.length + d.notices.refs.length : 0) + (d.stats ? d.stats.inconsistent + d.stats.grim.impossible.length : 0)
+      + (d.availability?.links.filter((l) => LINK_STATUS[l.status]?.[1] === "disputes").length || 0), "thing to look at", "things to look at"],
+  references: (d) => d.references && [d.references.items.length + d.references.unmatched.length, "reference", "references"],
+  citations: (d) => { const n = d["cites:top"]?.total ?? S.paper.work.cited_by; return n != null && [n, "citing paper", "citing papers"]; },
+  similar: (d) => d.similar && [d.similar.items.length, "related paper", "related papers"],
+  people: (d) => { const n = d.people?.items.length || S.paper.work.authors.length; return n > 0 && [n, "author", "authors"]; },
+  timeline: (d) => d.timeline && [d.timeline.events.length, "event", "events"],
+  news: (d) => d.news && [d.news.news.length + d.news.talk.length, "news item or discussion", "news items and discussions"],
+  activity: (d) => d.activity && [d.activity.papers.length + d.activity.repos.length, "recent paper or repository", "recent papers and repositories"],
+};
+const short = new Intl.NumberFormat("en", { notation: "compact" });
+export function counts() {
+  if (!S.id) return;
+  for (const b of $("rail").children) {
+    const c = COUNTS[b.dataset.tab]?.(S.data);
+    b.querySelector(".n").textContent = c ? `(${short.format(c[0])})` : "";
+    b.title = c ? `${c[0].toLocaleString()} ${c[0] === 1 ? c[1] : c[2]}` : "";
+  }
+}
+/** Gets the numbers that need nothing beyond what the Overview asks for. The other tabs get theirs when they are opened. */
+async function early() {
+  const id = S.id, store = S.data, p = S.paper;
+  if (store.early) return;
+  store.early = true;
+  const get = (key) => S.data === store ? fetchOnce(id, key, key).catch(() => {}) : null;
+  if (p.text_chars >= 500) { get("figures"); get("terms"); }
+  // The score is worked out from these two, so it waits for them.
+  await Promise.all([get("references"), p.matched && get("notices")]);
+  get("score");
 }
 
 export function go(tab, then) {
@@ -302,6 +340,8 @@ export function go(tab, then) {
   box.scrollTop = 0;
   fill(box);
   VIEWS[tab](box, then);
+  counts();
+  early();
 }
 export function toPage(page, quote) {
   if (matchMedia("(max-width:900px)").matches) go("paper");
@@ -326,7 +366,7 @@ const flight = {};
 function fetchOnce(id, key, path) {
   const store = S.data, k = id + "/" + key + path;
   if (store[key]) return Promise.resolve(store[key]);
-  return flight[k] ||= api(`/papers/${id}/${path}`).then((d) => (store[key] = d)).finally(() => delete flight[k]);
+  return flight[k] ||= api(`/papers/${id}/${path}`).then((d) => { store[key] = d; if (S.data === store) counts(); return d; }).finally(() => delete flight[k]);
 }
 const warnings = (d) => (d.warnings || []).length ? el("div", { class: "warn small" }, d.warnings.map((w) => el("p", {}, w))) : null;
 const list = (items, opt) => el("ul", { class: "works" }, items.map((w) => work(w, { open: () => openPaper(openKey(w)), author: showAuthor, ...opt })));
@@ -487,6 +527,7 @@ function score(box) {
         delete store.score;
         const n = await api(`/papers/${id}/score`);
         store.score = n;
+        counts();
         if (S.id === id && S.tab === "score") draw(n, false);
       } catch (e) { say(e.message, true); }
     };

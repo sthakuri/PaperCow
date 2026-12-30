@@ -130,6 +130,8 @@ On a computer where PaperCow has no settings yet, the restore also brings your o
 | News | News and discussion | Google News, Hacker News |
 | Current work | Recent papers, yearly volume, code | OpenAlex, GitHub |
 
+The number next to a panel's name is how much is in it; for Score it is the score, and for Checks the things to look at. Similar, Timeline, News, Current work and Checks get theirs once you open them, because they ask other services.
+
 ## Know the limits
 
 - **The score is a reading aid.** It shows what a paper reports and how it was received, not whether it is right. Checks it can't judge are left out, not counted as zero. Fix your weights before you compare papers.

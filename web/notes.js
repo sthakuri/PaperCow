@@ -1,5 +1,5 @@
 // Highlights and notes: the pop-ups over the PDF and the Notes panel.
-import { S, say, go, popAt, hidePop, markPages, picture } from "./app.js";
+import { S, say, go, counts, popAt, hidePop, markPages, picture } from "./app.js";
 import { api, el, fill, pageChip } from "./ui.js";
 import { citeDialog } from "./cite.js";
 import { explain } from "./explain.js";
@@ -11,6 +11,7 @@ let lastColor = "yellow";
 function took(id, d) {
   if (S.id !== id) return;
   S.data.notes = d;
+  counts();
   markPages(d.notes);
   if (S.tab === "notes") go("notes");
 }
@@ -24,7 +25,7 @@ export const addNote = (n) => change("", n);
 
 export async function loadNotes() {
   const id = S.id;
-  try { const d = await api(`/papers/${id}/notes`); if (S.id === id) { S.data.notes = d; markPages(d.notes); } } catch (e) { say(e.message, true); }
+  try { const d = await api(`/papers/${id}/notes`); if (S.id === id) { S.data.notes = d; counts(); markPages(d.notes); } } catch (e) { say(e.message, true); }
 }
 
 const swatches = (current, pick) => el("span", { class: "swatches", role: "group", "aria-label": "Highlight color" }, Object.entries(COLORS).map(([c, name]) =>
