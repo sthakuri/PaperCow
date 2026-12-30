@@ -749,6 +749,22 @@ async fn runs_a_systematic_review() {
     assert!(svg.starts_with("<svg") && svg.contains("Duplicate records (n = 1)") && svg.contains("My library (n = 1)"), "{svg}");
     assert!(text(format!("{u}/decisions.csv")).await.1.contains("\"'=HYPERLINK(1) and gardens\""), "no formulas in spreadsheets");
     assert_eq!(g(format!("{b}/export?review={}&format=bib", r["id"])).await["count"], 1);
+    // A meta-analysis starts with the included study; the rest is typed in.
+    let (_, m) = p(format!("{u}/meta"), json!({"name": "Speed", "measure": "RR"})).await;
+    let mu = format!("{u}/meta/{}", m["id"]);
+    let mut v = g(mu.clone()).await;
+    assert_eq!((v["analysis"]["rows"].as_array().unwrap().len(), &v["result"]["pool"]), (1, &Value::Null), "{v}");
+    let mut a = v["analysis"].take();
+    a["rows"][0]["v"] = json!({"e1": 4, "n1": 123, "e2": 11, "n2": 139});
+    a["rows"].as_array_mut().unwrap().extend([json!({"label": "B", "v": {"e1": 6, "n1": 306, "e2": 29, "n2": 303}}), json!({"label": "C", "v": {"e1": 9, "n1": 3}})]);
+    let (st, v) = p(mu.clone(), a.clone()).await;
+    assert_eq!((st, v["result"]["pool"]["k"].as_i64(), v["result"]["studies"][1]["text"].as_str()), (200, Some(2), Some("0.20 (0.086 to 0.49)")), "{v}");
+    assert!(text(format!("{mu}/forest.svg")).await.1.contains("All studies (random effects)"));
+    assert!(text(format!("{mu}/data.csv")).await.1.contains("\"B\",\"\",yes,6,306,29,303,-1.58"));
+    assert_eq!(client().get(format!("{mu}/funnel.svg")).header("x-papercow", "1").send().await.unwrap().status(), 400, "too few studies");
+    a["measure"] = json!("nonsense");
+    assert_eq!(p(mu, a).await.0, 400);
+    assert_eq!(g(format!("{u}/meta")).await["analyses"][0]["studies"], 2);
     del(u).await;
     assert!(g(format!("{b}/reviews")).await["reviews"].as_array().unwrap().is_empty());
 }

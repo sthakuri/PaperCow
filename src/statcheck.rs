@@ -164,7 +164,7 @@ fn grim_in(text: &str, page: usize) -> (usize, Vec<Mean>) {
 }
 
 /// Two-tailed for t, r and z; upper tail for F and χ².
-fn p_value(kind: char, df1: f64, df2: f64, x: f64) -> Option<f64> {
+pub fn p_value(kind: char, df1: f64, df2: f64, x: f64) -> Option<f64> {
     let t_test = |t: f64, df: f64| (df > 0.0).then(|| ibeta(df / (df + t * t), df / 2.0, 0.5));
     match kind {
         't' => t_test(x, df1),
@@ -179,7 +179,7 @@ fn p_value(kind: char, df1: f64, df2: f64, x: f64) -> Option<f64> {
     }
 }
 
-fn ln_gamma(x: f64) -> f64 {
+pub fn ln_gamma(x: f64) -> f64 {
     const G: [f64; 9] = [0.999_999_999_999_809_9, 676.520_368_121_885_1, -1_259.139_216_722_402_8, 771.323_428_777_653_1,
         -176.615_029_162_140_6, 12.507_343_278_686_905, -0.138_571_095_265_720_12, 9.984_369_578_019_572e-6, 1.505_632_735_149_311_6e-7];
     if x < 0.5 { return (PI / (PI * x).sin()).ln() - ln_gamma(1.0 - x) }

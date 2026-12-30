@@ -19,6 +19,7 @@ mod ids;
 mod insight;
 mod library;
 mod llm;
+mod meta;
 mod model;
 mod notes;
 mod ocr;
@@ -203,6 +204,9 @@ fn router(app: App) -> Router {
         .route("/api/reviews/{id}/source", delete(review_source))
         .route("/api/reviews/{id}/prisma.svg", get(review_svg))
         .route("/api/reviews/{id}/decisions.csv", get(review_csv))
+        .route("/api/reviews/{id}/meta", get(meta_list).post(meta_new))
+        .route("/api/reviews/{id}/meta/{meta}", get(meta_get).post(meta_save).delete(meta_delete))
+        .route("/api/reviews/{id}/meta/{meta}/{file}", get(meta_file))
         .route("/api/open", post(open_paper))
         .route("/api/upload", post(upload))
         .route("/api/papers/{id}", get(paper).delete(remove))
@@ -797,6 +801,37 @@ async fn review_svg(State(a): State<App>, Path(id): Path<i64>, Query(q): Q) -> O
     Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], s).into_response())
 }
 async fn review_csv(State(a): State<App>, Path(id): Path<i64>) -> Out<Response> { Ok(file("review-decisions.csv", "text/csv", review::csv(&a.db(), id)?)) }
+
+// ---- meta-analysis ----
+
+async fn meta_list(State(a): State<App>, Path(id): Path<i64>) -> Out { Ok(Json(meta::list(&a.db(), id)?)) }
+#[derive(Deserialize)]
+struct NewMeta { name: String, measure: String }
+async fn meta_new(State(a): State<App>, Path(id): Path<i64>, Json(n): Json<NewMeta>) -> Out {
+    let m = meta::create(&a.db(), id, &n.name, &n.measure)?;
+    Ok(Json(json!({"id": m})))
+}
+async fn meta_get(State(a): State<App>, Path((id, m)): Path<(i64, i64)>) -> Out { Ok(Json(meta::view(&a.db(), id, m)?)) }
+async fn meta_save(State(a): State<App>, Path((id, m)): Path<(i64, i64)>, Json(v): Json<meta::Analysis>) -> Out {
+    meta::save(&a.db(), id, m, v)?;
+    meta_get(State(a), Path((id, m))).await
+}
+async fn meta_delete(State(a): State<App>, Path((id, m)): Path<(i64, i64)>) -> Out {
+    meta::delete(&a.db(), id, m)?;
+    Ok(Json(json!({})))
+}
+/// The plots, shown in the page or with `?save=1` as a file, and the numbers for other programs.
+async fn meta_file(State(a): State<App>, Path((id, m, name)): Path<(i64, i64, String)>, Query(q): Q) -> Out<Response> {
+    let v = meta::load(&a.db(), id, m)?;
+    let s = match name.as_str() {
+        "forest.svg" => meta::forest(&v)?,
+        "funnel.svg" => meta::funnel(&v)?,
+        "data.csv" => return Ok(file("meta-analysis.csv", "text/csv", meta::csv(&v)?)),
+        _ => return Err(anyhow!("Unknown file").into()),
+    };
+    if q.contains_key("save") { return Ok(file(&name.replace(".svg", "-plot.svg"), "image/svg+xml", s)) }
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], s).into_response())
+}
 
 // ---- across the library ----
 

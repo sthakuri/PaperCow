@@ -44,6 +44,8 @@ pub fn open(dir: &Path) -> Result<Connection> {
             item_id INTEGER PRIMARY KEY REFERENCES review_items(id) ON DELETE CASCADE, screen TEXT NOT NULL,
             full TEXT NOT NULL, reason TEXT NOT NULL, note TEXT NOT NULL, first_screen TEXT, first_full TEXT,
             settled_screen INTEGER NOT NULL DEFAULT 0, settled_full INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS review_meta(
+            id INTEGER PRIMARY KEY, review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE, data TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS collections(
             id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, bib_file TEXT NOT NULL DEFAULT '');
          CREATE TABLE IF NOT EXISTS collection_papers(

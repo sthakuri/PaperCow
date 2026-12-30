@@ -2,8 +2,9 @@
 import { say, openPaper } from "./app.js";
 import { api, el, fill, plural, openKey, safeUrl } from "./ui.js";
 import { citeDialog } from "./cite.js";
+import { metaView } from "./meta.js";
 
-const VIEWS = [["screen", "Title and abstract"], ["full", "Full text"], ["included", "Included"], ["excluded", "Excluded"], ["duplicates", "Duplicates"], ["second", "Second screener"], ["flow", "Flow diagram"]];
+const VIEWS = [["screen", "Title and abstract"], ["full", "Full text"], ["included", "Included"], ["excluded", "Excluded"], ["duplicates", "Duplicates"], ["second", "Second screener"], ["flow", "Flow diagram"], ["meta", "Meta-analysis"]];
 const KINDS = { database: "A database, such as PubMed or Scopus", register: "A study register, such as ClinicalTrials.gov", other: "Another way, such as citation searching or experts" };
 const link = (hash, t) => el("button", { class: "text", onclick: () => { location.hash = hash; } }, t);
 const dlg = () => document.getElementById("dlg");
@@ -56,7 +57,7 @@ addEventListener("keydown", (e) => {
 });
 
 export async function reviewView(box, arg) {
-  const [id, want] = arg.split(",");
+  const [id, want, sub] = arg.split(",");
   const hash = location.hash;
   const here = () => location.hash === hash;
   const base = "/reviews/" + id;
@@ -76,10 +77,11 @@ export async function reviewView(box, arg) {
       !empty && el("a", { class: "btn", href: `/api${base}/decisions.csv`, download: "" }, "Save decisions (CSV)"),
       r.views.included > 0 && el("button", { class: "btn", onclick: () => citeDialog("Cite the included studies", "review=" + id) }, "Cite included studies"),
       el("button", { class: "text", onclick: () => headingForm("Edit review", r, async (h) => { await api(base, h); again(); }) }, "Edit"), el("button", { class: "text", onclick: removeDialog }, "Delete")),
-    !empty && nav, body);
-  if (empty) return fill(body, el("p", {}, "Start by exporting your search results from each database as RIS, PubMed or BibTeX, then import the files here one database at a time. Repeats between them are spotted for you."));
+    (!empty || view === "meta") && nav, body);
+  if (empty && view !== "meta") return fill(body, el("p", {}, "Start by exporting your search results from each database as RIS, PubMed or BibTeX, then import the files here one database at a time. Repeats between them are spotted for you."),
+    el("p", {}, "Already have the numbers of your studies? ", el("a", { href: `#review=${id},meta` }, "Go straight to a meta-analysis"), "."));
   drawNav();
-  ({ screen, full, flow, second }[view] || decided)();
+  ({ screen, full, flow, second, meta: () => { keys = null; metaView(body, id, sub, here); } }[view] || decided)();
 
   // ---- first stage: one record at a time ----
   async function screen() {

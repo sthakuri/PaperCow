@@ -100,6 +100,14 @@ Under **Systematic reviews** in your library:
 3. Decide on the full texts. Each exclusion needs a reason.
 4. Save the PRISMA 2020 flow diagram (SVG), every decision (CSV), and the citations of the included studies.
 
+Under **Meta-analysis**, pool the results of the included studies, one outcome at a time. Type in the numbers each paper reports, or paste them from a spreadsheet.
+
+- **What can be pooled:** events in two groups (risk ratio, odds ratio, risk difference), means in two groups (mean difference, Hedges' g), hazard ratios and other estimates with their confidence intervals, correlations, and proportions.
+- **Methods:** inverse variance, with random effects (REML or DerSimonian-Laird, and Hartung-Knapp intervals) or a common effect.
+- **What you get:** the pooled result, heterogeneity, a prediction interval, subgroups, the result without each study in turn, a forest plot and a funnel plot (SVG), Egger's test from ten studies, and a paragraph for your paper. The CSV file uses the column names of the R package metafor.
+
+If you already have the numbers, you can make a review and go straight to the meta-analysis without importing any records.
+
 With a colleague, use the **Second screener** tab. Save the records as a file and send it; your colleague opens it in their own PaperCow and screens without seeing your decisions. Swap decision files when you have both finished. You then see how far you agree (Cohen's kappa) and settle the differences one by one. PaperCow sends nothing itself: how you pass the files on is up to you.
 
 Imported records stay in the review; they are not added to your library until you open them.
@@ -152,6 +160,7 @@ The number next to a panel's name is how much is in it; for Score it is the scor
 - **Citations are only as good as the public record.** Check names, capitals and page numbers before you submit. Formatted styles are plain text, without italics.
 - **Highlights are kept by PaperCow, not written into the PDF.** Scans need their text recognized first.
 - **Reviews take two screeners at most**, and each record counts as one report and one study.
+- **A meta-analysis is only as good as its numbers and the choice of studies.** You enter the numbers yourself, and PaperCow can't tell whether the studies are similar enough to combine. It doesn't offer Mantel-Haenszel or other methods for rare events, network meta-analysis or meta-regression. Meta-analyses are not part of the files you share with a second screener.
 - **Backups are made only when you ask.** There is no automatic backup.
 - **Author profiles** are built automatically by OpenAlex and sometimes mix up people with the same name.
 
@@ -180,6 +189,7 @@ src/follow.rs     watch lists, and preprints that have been published
 src/notes.rs      highlights and notes
 src/cite.rs       BibTeX, RIS and formatted citations, and the .bib file
 src/review.rs     systematic reviews and the PRISMA diagram
+src/meta.rs       meta-analysis: effect sizes, pooling, forest and funnel plots
 src/second.rs     a second screener: sharing, agreement and settling differences
 src/shelf.rs      collections, tags and reading status
 src/backup.rs     backing up the library and restoring it
@@ -189,7 +199,7 @@ web/              the interface (no build step, packed into the program)
 web/across.js     the library pages: search, compare, ask, map
 web/ocr.js        text recognition, run in the window with Tesseract
 web/tables.js     rows and columns of a table, from word positions
-web/figures.js, terms.js, explain.js, notes.js, cite.js, follow.js, review.js, organize.js, backup.js  one per feature
+web/figures.js, terms.js, explain.js, notes.js, cite.js, follow.js, review.js, meta.js, organize.js, backup.js  one per feature
 assets/           the Windows program icon
 tests/e2e.rs      full run against stand-in services
 tests/tables.mjs  reading tables
