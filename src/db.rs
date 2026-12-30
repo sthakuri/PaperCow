@@ -40,11 +40,40 @@ pub fn open(dir: &Path) -> Result<Connection> {
             work TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, dup_of INTEGER,
             screen TEXT NOT NULL DEFAULT '', full TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '',
             note TEXT NOT NULL DEFAULT '');
+         CREATE TABLE IF NOT EXISTS review_second(
+            item_id INTEGER PRIMARY KEY REFERENCES review_items(id) ON DELETE CASCADE, screen TEXT NOT NULL,
+            full TEXT NOT NULL, reason TEXT NOT NULL, note TEXT NOT NULL, first_screen TEXT, first_full TEXT,
+            settled_screen INTEGER NOT NULL DEFAULT 0, settled_full INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS collections(
+            id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, bib_file TEXT NOT NULL DEFAULT '');
+         CREATE TABLE IF NOT EXISTS collection_papers(
+            collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+            paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, PRIMARY KEY(collection_id, paper_id));
+         CREATE TABLE IF NOT EXISTS paper_tags(
+            paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, tag TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(paper_id, tag));
+         CREATE TABLE IF NOT EXISTS reading(paper_id INTEGER PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE, status TEXT NOT NULL);
+         CREATE VIRTUAL TABLE IF NOT EXISTS note_words USING fts5(quote, note, tokenize='porter unicode61');
+         CREATE TRIGGER IF NOT EXISTS note_added AFTER INSERT ON notes BEGIN
+            INSERT INTO note_words(rowid,quote,note) VALUES(new.id,new.quote,new.note); END;
+         CREATE TRIGGER IF NOT EXISTS note_changed AFTER UPDATE OF quote,note ON notes BEGIN
+            DELETE FROM note_words WHERE rowid=old.id;
+            INSERT INTO note_words(rowid,quote,note) VALUES(new.id,new.quote,new.note); END;
+         CREATE TRIGGER IF NOT EXISTS note_gone AFTER DELETE ON notes BEGIN DELETE FROM note_words WHERE rowid=old.id; END;
+         -- Notes written before they could be searched.
+         INSERT INTO note_words(rowid,quote,note) SELECT id,quote,note FROM notes WHERE id NOT IN (SELECT rowid FROM note_words);
          CREATE INDEX IF NOT EXISTS review_items_by_review ON review_items(review_id);
          CREATE TABLE IF NOT EXISTS zotero_items(key TEXT PRIMARY KEY, paper_id INTEGER NOT NULL, at INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS http_cache(url TEXT PRIMARY KEY, body TEXT, fetched_at INTEGER NOT NULL);
          CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(text, paper_id UNINDEXED, page UNINDEXED, tokenize='porter unicode61');",
     )?;
+    // Columns that came later. Shared reviews need names for themselves and their records that hold on any computer.
+    for (table, column) in [("reviews", "uid TEXT"), ("reviews", "copy TEXT"), ("reviews", "second_copy TEXT NOT NULL DEFAULT ''"), ("reviews", "second_name TEXT NOT NULL DEFAULT ''"), ("reviews", "second_at INTEGER"), ("review_items", "uid TEXT")] {
+        let name = column.split(' ').next().unwrap_or("");
+        let has: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)", [table, name], |r| r.get(0))?;
+        if !has { c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))? }
+    }
+    c.execute_batch("UPDATE reviews SET uid=lower(hex(randomblob(12))), copy=lower(hex(randomblob(12))) WHERE uid IS NULL;
+        UPDATE review_items SET uid=lower(hex(randomblob(12))) WHERE uid IS NULL;")?;
     c.execute("DELETE FROM http_cache WHERE fetched_at<?1", [now() - 30 * 86400])?;
     Ok(c)
 }
@@ -210,10 +239,22 @@ pub fn search_in(c: &Connection, ids: &[i64], query: &str, limit: usize) -> Resu
 
 /// Full-text matches in the whole library, best first, as (paper id, page, snippet).
 /// The snippet marks matched words with \u{2} and \u{3}. `fts` is an FTS5 query.
-pub fn find_text(c: &Connection, fts: &str, limit: usize) -> Result<Vec<(i64, usize, String)>> {
-    let mut s = c.prepare("SELECT paper_id,page,snippet(chunks,0,char(2),char(3),'…',24) FROM chunks WHERE chunks MATCH ?1 ORDER BY bm25(chunks) LIMIT ?2")?;
+pub fn find_text(c: &Connection, fts: &str, only: Option<&[i64]>, limit: usize) -> Result<Vec<(i64, usize, String)>> {
+    let mut s = c.prepare(&format!("SELECT paper_id,page,snippet(chunks,0,char(2),char(3),'…',24) FROM chunks WHERE chunks MATCH ?1{} ORDER BY bm25(chunks) LIMIT ?2", among(only)))?;
     Ok(s.query_map(params![fts, limit as i64], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+fn among(only: Option<&[i64]>) -> String {
+    only.map(|l| format!(" AND paper_id IN ({})", l.iter().map(i64::to_string).collect::<Vec<_>>().join(","))).unwrap_or_default()
+}
+
+/// The user's highlights and notes that match, best first, as (paper id, {page, quote, text}), marked like `find_text`.
+pub fn find_notes(c: &Connection, fts: &str, only: Option<&[i64]>, limit: usize) -> Result<Vec<(i64, Value)>> {
+    let mut s = c.prepare(&format!("SELECT n.paper_id,n.page,n.quote,n.color,snippet(note_words,0,char(2),char(3),'…',30),snippet(note_words,1,char(2),char(3),'…',30)
+        FROM note_words JOIN notes n ON n.id=note_words.rowid WHERE note_words MATCH ?1{} ORDER BY bm25(note_words) LIMIT ?2", among(only)))?;
+    Ok(s.query_map(params![fts, limit as i64], |r| Ok((r.get(0)?, json!({"page": r.get::<_, i64>(1)?, "quote": r.get::<_, String>(2)?, "color": r.get::<_, String>(3)?,
+        "marked_quote": r.get::<_, String>(4)?, "marked_note": r.get::<_, String>(5)?}))))?.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Zotero items already brought in. A paper removed here is not brought back by the next sync.
@@ -255,4 +296,37 @@ pub fn chat_all(c: &Connection, id: i64) -> Result<Vec<Value>> {
 pub fn chat_clear(c: &Connection, id: i64) -> Result<()> {
     c.execute("DELETE FROM chat WHERE paper_id=?1", [id])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_library_from_before_sharing_and_note_search_opens() {
+        let t = tempfile::tempdir().unwrap();
+        {
+            // As version 75b93ba made them.
+            let c = Connection::open(t.path().join("library.db")).unwrap();
+            c.execute_batch("CREATE TABLE papers(id INTEGER PRIMARY KEY, work TEXT NOT NULL, has_pdf INTEGER NOT NULL DEFAULT 0, pages TEXT NOT NULL DEFAULT '[]', topic_query TEXT NOT NULL DEFAULT '',
+                    analysis TEXT, matched INTEGER NOT NULL DEFAULT 1, added_at INTEGER NOT NULL);
+                CREATE TABLE notes(id INTEGER PRIMARY KEY, paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE, page INTEGER NOT NULL DEFAULT 0, quote TEXT NOT NULL DEFAULT '',
+                    nth INTEGER NOT NULL DEFAULT 0, color TEXT NOT NULL DEFAULT 'yellow', note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
+                CREATE TABLE reviews(id INTEGER PRIMARY KEY, title TEXT NOT NULL, question TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
+                CREATE TABLE review_items(id INTEGER PRIMARY KEY, review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE, work TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL,
+                    dup_of INTEGER, screen TEXT NOT NULL DEFAULT '', full TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '');
+                INSERT INTO papers(work,added_at) VALUES('{\"title\":\"Old\"}',1);
+                INSERT INTO notes(paper_id,note,at) VALUES(1,'An old remark on zebras',1);
+                INSERT INTO reviews(title,at) VALUES('R',1);
+                INSERT INTO review_items(review_id,work,source,kind,screen) VALUES(1,'{\"title\":\"A\"}','X','database','include'),(1,'{\"title\":\"B\"}','X','database','');").unwrap();
+        }
+        let read = |c: &Connection| -> Vec<String> { c.prepare("SELECT uid FROM review_items UNION SELECT uid FROM reviews UNION SELECT copy FROM reviews").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap() };
+        let first = read(&open(t.path()).unwrap());
+        assert_eq!(first.len(), 4, "each has a name of its own");
+        let c = open(t.path()).unwrap();
+        assert_eq!(read(&c), first, "names stay the same");
+        assert_eq!(find_notes(&c, "\"zebra\"", None, 9).unwrap().len(), 1, "old notes can be searched, once each");
+        assert_eq!(crate::review::items(&c, 1, "full", 0).unwrap().len(), 1, "decisions are kept");
+        c.execute("DELETE FROM papers", []).unwrap();
+        assert!(find_notes(&c, "\"zebra\"", None, 9).unwrap().is_empty());
+    }
 }

@@ -60,7 +60,8 @@ PaperCow only reads from Zotero; it never changes your Zotero library. Items it 
 
 On the library page:
 
-- **Search** finds words or a "quoted phrase" in the full text of every paper with a PDF, and in the titles, authors and abstracts of all of them. Each match links to its page.
+- **Collections, tags and reading status** sort your papers. Tick some and choose **Organize**, or use Organize on a paper's Overview. A paper can be in several collections. When you narrow the library to a collection, tag or status, search, the map and exported citations cover only those papers.
+- **Search** finds words or a "quoted phrase" in the full text of every paper with a PDF, in the titles, authors and abstracts of all of them, and in your own highlights and notes. Each match links to its page.
 - **Tick papers** to work with several at once (up to eight):
   - **Compare** puts their method side by side: research questions, data, test setup, validation, results, limitations, plus the statistics check and code links. "Read with AI" fills in the papers that were only read by rules. "Copy as Markdown" gives the table for your notes.
   - **Ask these papers** asks them one question together. Answers cite paper and page, like [P2, p. 5], and quotes are checked against the PDFs. Without an AI model you get the best-matching passages. Nothing is saved.
@@ -80,6 +81,8 @@ You can turn both off in Settings.
 
 Name a `.bib` file in Settings and PaperCow keeps it up to date with your whole library. Each paper's key is given once and then kept, so `\cite` commands go on working. PaperCow never overwrites a `.bib` file it didn't make, and changes you make in its file by hand are lost.
 
+A collection can have a `.bib` file of its own: open the collection in your library and choose **Keep a .bib file**.
+
 ### Systematic reviews
 
 Under **Systematic reviews** in your library:
@@ -89,7 +92,15 @@ Under **Systematic reviews** in your library:
 3. Decide on the full texts. Each exclusion needs a reason.
 4. Save the PRISMA 2020 flow diagram (SVG), every decision (CSV), and the citations of the included studies.
 
+With a colleague, use the **Second screener** tab. Save the records as a file and send it; your colleague opens it in their own PaperCow and screens without seeing your decisions. Swap decision files when you have both finished. You then see how far you agree (Cohen's kappa) and settle the differences one by one. PaperCow sends nothing itself: how you pass the files on is up to you.
+
 Imported records stay in the review; they are not added to your library until you open them.
+
+### Backup, and moving to another computer
+
+**Save a backup** in Settings gives one `.zip` with your papers, PDFs, notes, chats, collections and reviews. API keys are left out. To bring it back, choose **Restore a backup**, then close PaperCow and open it again. A backup takes the place of the library you have; the two are not merged. The library that was there is kept in a `before-restore-…` folder next to it.
+
+On a computer where PaperCow has no settings yet, the restore also brings your other settings. Set API keys and `.bib` files again afterwards.
 
 ## What each panel does
 
@@ -126,7 +137,8 @@ Imported records stay in the review; they are not added to your library until yo
 - **A published version can be missed** when its title changed and neither arXiv nor Crossref links the two.
 - **Citations are only as good as the public record.** Check names, capitals and page numbers before you submit. Formatted styles are plain text, without italics.
 - **Highlights are kept by PaperCow, not written into the PDF.** They need readable text, so scans can't be highlighted.
-- **Reviews are for one person.** There is no second screener or agreement score, and each record counts as one report and one study.
+- **Reviews take two screeners at most**, and each record counts as one report and one study.
+- **Backups are made only when you ask.** There is no automatic backup.
 - **Author profiles** are built automatically by OpenAlex and sometimes mix up people with the same name.
 
 ## Privacy
@@ -150,11 +162,14 @@ src/follow.rs     watch lists, and preprints that have been published
 src/notes.rs      highlights and notes
 src/cite.rs       BibTeX, RIS and formatted citations, and the .bib file
 src/review.rs     systematic reviews and the PRISMA diagram
+src/second.rs     a second screener: sharing, agreement and settling differences
+src/shelf.rs      collections, tags and reading status
+src/backup.rs     backing up the library and restoring it
 src/llm.rs        Claude and OpenAI-style models
 src/sources/      one file per outside service
 web/              the interface (no build step, packed into the program)
 web/across.js     the library pages: search, compare, ask, map
-web/notes.js, cite.js, follow.js, review.js  one per feature
+web/notes.js, cite.js, follow.js, review.js, organize.js, backup.js  one per feature
 assets/           the Windows program icon
 tests/e2e.rs      full run against stand-in services
 ```

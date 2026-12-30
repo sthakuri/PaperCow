@@ -9,6 +9,8 @@ import { notesView, loadNotes, offerHighlight, openMark } from "./notes.js";
 import { citeDialog } from "./cite.js";
 import { followButton, followingView, updatesBar } from "./follow.js";
 import { reviewsView, reviewView } from "./review.js";
+import { view, scope, filterBar, organize, chips, NONE } from "./organize.js";
+import { restoreButton } from "./backup.js";
 
 const $ = (id) => document.getElementById(id);
 export const S = { id: 0, paper: null, watch: null, preprint: false, notes: [], tab: "overview", data: {} };
@@ -62,7 +64,7 @@ function choose(list, then) {
 
 function show(r) {
   const same = S.id === r.paper.id;
-  Object.assign(S, { id: r.paper.id, paper: r.paper, watch: r.watch, preprint: r.preprint, notes: r.notes || [], data: {} });
+  Object.assign(S, { id: r.paper.id, paper: r.paper, watch: r.watch, labels: r.labels, preprint: r.preprint, notes: r.notes || [], data: {} });
   if (!same) S.tab = "overview";
   $("library").hidden = true;
   $("desk").hidden = false;
@@ -82,13 +84,16 @@ async function route() {
   const [k, v] = i < 0 ? [h, ""] : [h.slice(0, i), h.slice(i + 1)];
   if (k === "open" && v) { history.replaceState(null, "", "#"); await library(); return openPaper(decodeURIComponent(v)); }
   if (k === "paper" && v) return run("Opening…", () => api("/papers/" + encodeURIComponent(v)));
-  if (k === "search") return across((b) => searchView(b, decodeURIComponent(v)), "Search");
+  if (k === "search") {
+    const cut = v.indexOf("&");
+    return across((b) => searchView(b, decodeURIComponent(cut < 0 ? v : v.slice(0, cut)), cut < 0 ? "" : v.slice(cut + 1)), "Search");
+  }
   if (k === "compare" && v) return across((b) => compareView(b, v), "Compare papers");
   if (k === "ask" && v) return across((b) => askView(b, v), "Ask these papers");
   if (k === "following") return across(followingView, "Following");
   if (k === "reviews") return across(reviewsView, "Systematic reviews");
   if (k === "review" && v) return across((b) => reviewView(b, v), "Review");
-  if (k === "map") return across(mapView, "Map of your library");
+  if (k === "map") return across((b) => mapView(b, v), "Map of your library");
   library();
 }
 
@@ -126,17 +131,24 @@ async function library() {
   const box = $("library");
   box.hidden = false;
   if (location.hash) history.pushState(null, "", "#");
-  let papers;
-  try { papers = (await api("/library")).papers; } catch (e) { return say(e.message, true); }
+  let d;
+  try { d = await api("/library"); } catch (e) { return say(e.message, true); }
+  if (S.id || box.hidden || location.hash.length > 1) return; // another page was opened meanwhile
+  if (d.notice) say(d.notice, true);
+  const papers = d.papers;
   if (!papers.length) {
     return fill(box, el("h1", {}, "Open your first paper"),
       el("p", { class: "sub" }, "Paste a DOI, arXiv ID, link or title above, or drop a PDF anywhere on this page."), zoteroBar(),
       el("div", { class: "start" }, el("span", { class: "soft" }, "Or try one of these:"),
         [["10.1109/tse.2025.3641486", "C2SaferRust (DOI)"], ["1706.03762", "Attention Is All You Need (arXiv)"]]
-          .map(([k, t]) => el("button", { class: "text", onclick: () => openPaper(k) }, t))));
+          .map(([k, t]) => el("button", { class: "text", onclick: () => openPaper(k) }, t))),
+      el("div", { class: "start" }, el("span", { class: "soft" }, "Moving from another computer?"), restoreButton("text")));
   }
   for (const id of sel) if (!papers.some((p) => p.id === id)) sel.delete(id);
-  const q = el("input", { type: "search", placeholder: "Search the text of all your papers", "aria-label": "Search your papers" });
+  const filters = filterBar(d, () => { sel.clear(); library(); }), part = scope(), of = (p) => d.labels[p.id] || NONE;
+  const shown = papers.filter((p) => { const l = of(p); return (!view.collection || l.collections.includes(+view.collection)) && (!view.tag || l.tags.includes(view.tag)) && (!view.status || l.status === view.status); });
+  const more = part && "&" + part;
+  const q = el("input", { type: "search", placeholder: part ? "Search the text and notes of these papers" : "Search the text of all your papers, and your notes", "aria-label": "Search your papers" });
   const bar = el("div", { class: "selbar", role: "region", "aria-label": "Chosen papers" });
   const drawBar = () => {
     const n = sel.size, ids = [...sel].join(",");
@@ -145,22 +157,24 @@ async function library() {
       el("button", { class: "solid", disabled: n < 2 || n > 8, title: n < 2 ? "Choose at least two" : null, onclick: () => { location.hash = "#compare=" + ids; } }, "Compare"),
       el("button", { class: "btn", disabled: n > 8, onclick: () => { location.hash = "#ask=" + ids; } }, n === 1 ? "Ask this paper" : "Ask these papers"),
       el("button", { class: "text", onclick: () => { sel.clear(); box.querySelectorAll(".shelf input").forEach((c) => { c.checked = false; }); drawBar(); } }, "Clear"),
+      el("button", { class: "btn", onclick: () => organize([...sel], () => { sel.clear(); library(); }) }, "Organize"),
       el("button", { class: "btn", onclick: () => citeDialog(n === 1 ? "Cite this paper" : `Cite ${n} papers`, "ids=" + ids) }, "Cite"),
       n > 8 && el("span", { class: "small soft" }, "Compare and Ask take at most 8."));
   };
   fill(box, el("h1", {}, "Your library"), el("p", { class: "sub soft" }, `${plural(papers.length, "paper")}, newest first`), zoteroBar(), updatesBar(),
     el("div", { class: "row tools" },
-      el("form", { class: "row find", role: "search", onsubmit: (e) => { e.preventDefault(); const v = q.value.trim(); if (v) location.hash = "#search=" + encodeURIComponent(v); } }, q, el("button", { class: "btn" }, "Search")),
-      el("button", { class: "btn", onclick: () => { location.hash = "#map"; } }, "Map of your library")),
+      el("form", { class: "row find", role: "search", onsubmit: (e) => { e.preventDefault(); const v = q.value.trim(); if (v) location.hash = "#search=" + encodeURIComponent(v) + more; } }, q, el("button", { class: "btn" }, "Search")),
+      el("button", { class: "btn", onclick: () => { location.hash = "#map" + (part && "=" + part); } }, part ? "Map of these papers" : "Map of your library")),
     el("div", { class: "row links" }, el("a", { href: "#following" }, "Following"), el("a", { href: "#reviews" }, "Systematic reviews"),
-      el("button", { class: "text", onclick: () => citeDialog("Cite your whole library", "") }, "Export citations"), el("a", { href: "/api/notes.md", download: "", onclick: saveNotes }, "Export notes")),
-    el("p", { class: "small soft" }, "Tick papers to compare them side by side or ask them a question together."),
-    bar,
-    el("ul", { class: "shelf" }, papers.map((p) => el("li", {},
+      el("button", { class: "text", onclick: () => part ? citeDialog("Cite these papers", part) : citeDialog("Cite your whole library", "") }, "Export citations"), el("a", { href: "/api/notes.md", download: "", onclick: saveNotes }, "Export notes")),
+    el("p", { class: "small soft" }, "Tick papers to compare them side by side, ask them a question together, or sort them into collections."),
+    filters, bar,
+    !shown.length && el("p", { class: "none" }, view.collection && !view.tag && !view.status ? "This collection is empty. Under All, tick papers and choose Organize to add them." : "No papers match."),
+    el("ul", { class: "shelf" }, shown.map((p) => el("li", {},
       el("input", { type: "checkbox", checked: sel.has(p.id), "aria-label": "Choose " + (p.work.title || "this paper"), onchange: (e) => { e.target.checked ? sel.add(p.id) : sel.delete(p.id); drawBar(); } }),
       el("span", { class: "yr" }, p.work.year || "n.d."),
       el("div", {}, el("a", { class: "t", href: "#paper=" + p.id }, p.work.title || "Untitled"),
-        el("div", { class: "small soft" }, [names(p.work.authors), p.work.venue, !p.has_pdf && "no PDF yet", !p.matched && "not matched to a record"].filter(Boolean).join(", "))),
+        el("div", { class: "small soft" }, [names(p.work.authors), p.work.venue, !p.has_pdf && "no PDF yet", !p.matched && "not matched to a record"].filter(Boolean).join(", ")), chips(of(p), !view.collection)),
       el("button", { class: "btn", "aria-label": "Remove " + p.work.title, onclick: () => confirmRemove(p) }, "Remove")))));
   drawBar();
 }
@@ -327,6 +341,7 @@ function overview(box) {
   box.append(...[
     flags, newer,
     el("h1", {}, w.title || "Untitled"),
+    labelRow(),
     el("div", { class: "names" }, w.authors.map((a) => a.id ? el("button", { class: "text", onclick: () => showAuthor(a.id) }, a.name) : el("span", {}, a.name))),
     el("p", { class: "soft" }, [w.venue, w.date || w.year, w.kind && w.kind.replaceAll("-", " ")].filter(Boolean).join(", ")),
     ...S.notes.map((n) => el("p", { class: "warn" }, n)),
@@ -348,6 +363,15 @@ function overview(box) {
       link(w.landing, "Publisher’s page"),
       p.matched && el("button", { class: "text", onclick: matchDialog }, "Wrong paper?")),
   ].filter(Boolean));
+}
+
+/** Status, collections and tags of the open paper. */
+function labelRow() {
+  const row = el("div", { class: "row small" }), id = S.id;
+  const draw = () => fill(row, chips(S.labels), S.labels.collections.length > 0 && el("span", { class: "soft" }, `In ${plural(S.labels.collections.length, "collection")}`),
+    el("button", { class: "text", onclick: () => organize([id], (r) => { if (S.id === id) { S.labels = r.labels[id] || NONE; draw(); } }) }, "Organize"));
+  draw();
+  return row;
 }
 
 /** Offered when a preprint in the library has come out somewhere. */

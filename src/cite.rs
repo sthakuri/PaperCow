@@ -1,9 +1,9 @@
 //! Citations: BibTeX, RIS and formatted references, and a .bib file that
 //! follows the library.
 
-use crate::{App, db, model::{Work, squash}};
+use crate::{App, db, model::{Work, squash}, shelf};
 use anyhow::{Result, bail};
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 /// First line of the .bib file. A file without it is somebody's own and is never overwritten.
 const MARK: &str = "% Kept up to date by PaperCow. Changes made here are lost.";
@@ -231,15 +231,32 @@ fn ours(p: &Path) -> Result<()> {
     }
 }
 
-/// Bring the .bib file up to date. Does nothing when none is set or nothing changed.
+/// Bring the .bib files, the library's and the collections', up to date. Does nothing when none is set or nothing changed.
 pub fn sync(app: &App) {
     let path = app.settings().bib_file;
-    let r = if path.is_empty() { Ok(()) } else { write(app, Path::new(&path)) };
-    *app.bib_problem.lock().unwrap() = r.err().map(|e| e.to_string());
+    let mut bad: Vec<String> = vec![];
+    if !path.is_empty() && let Err(e) = write(app, Path::new(&path), None) { bad.push(e.to_string()) }
+    let files = shelf::bib_files(&app.db());
+    for (id, path) in files.unwrap_or_default() { if let Err(e) = write(app, Path::new(&path), Some(id)) { bad.push(e.to_string()) } }
+    *app.bib_problem.lock().unwrap() = (!bad.is_empty()).then(|| bad.join(" "));
 }
 
-fn write(app: &App, p: &Path) -> Result<()> {
-    let text = format!("{MARK}\n\n{}", export(&from_library(&app.db(), None)?, "bib")?);
+/// Two lists in one file would overwrite each other. `but` is the collection being changed; None is the whole library.
+pub fn check_free(app: &App, path: &str, but: Option<i64>) -> Result<()> {
+    if path.is_empty() { return Ok(()) }
+    let same = |a: &str| Path::new(a) == Path::new(path) || (cfg!(any(windows, target_os = "macos")) && a.replace('\\', "/").to_lowercase() == path.replace('\\', "/").to_lowercase());
+    let used = shelf::bib_files(&app.db())?.iter().any(|(id, p)| Some(*id) != but && same(p)) || (but.is_some() && same(&app.settings().bib_file));
+    if used { bail!("That .bib file is already kept up to date with another part of your library. Choose another name.") }
+    Ok(())
+}
+
+fn write(app: &App, p: &Path, collection: Option<i64>) -> Result<()> {
+    let list = {
+        let c = app.db();
+        let ids = match collection { Some(k) => shelf::scope(&c, &HashMap::from([("collection".to_string(), k.to_string())]))?, None => None };
+        from_library(&c, ids.as_deref())?
+    };
+    let text = format!("{MARK}\n\n{}", export(&list, "bib")?);
     ours(p)?;
     if std::fs::read(p).is_ok_and(|b| b == text.as_bytes()) { return Ok(()) }
     let tmp = p.with_extension("bib.tmp");

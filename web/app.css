@@ -216,6 +216,19 @@ a.btn{color:inherit;text-decoration:none;display:inline-block}
 .decide{position:sticky;bottom:-4rem;background:var(--desk);padding:.8rem 0}
 .prisma{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px}
 
+.filters{display:grid;gap:.5rem;margin-top:1.2rem!important}
+.chip{border:1px solid var(--line);background:none;border-radius:999px;padding:.15rem .8rem}
+.chip:hover{border-color:var(--soft)}
+.chip[aria-pressed=true]{background:var(--solid);color:var(--solidink);border-color:var(--solid)}
+.filters select{padding:.15rem .5rem}
+.shelf .tags{margin-top:.35rem}
+#library>.none{margin-top:1.5rem}
+.hit.mine{border-left:4px solid var(--line);padding-left:.6rem;color:var(--ink)}
+.hit.mine.hl-yellow{border-color:#e8c400}.hit.mine.hl-green{border-color:#5cc454}.hit.mine.hl-blue{border-color:#5aa9f2}.hit.mine.hl-pink{border-color:#f07aa8}
+.steps{padding-left:1.4rem;display:grid;gap:1rem;margin-top:.5rem}
+.steps .row{margin-top:.5rem}
+.steps input:not([type=file]){flex:0 1 16rem}
+
 @media(max-width:900px){
  .top{flex-wrap:wrap}.top form{order:5;flex-basis:100%;max-width:none}
  #desk{display:flex;flex-direction:column}

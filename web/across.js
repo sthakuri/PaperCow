@@ -3,6 +3,7 @@ import { say, openPaper, openAt, LABEL } from "./app.js";
 import { api, el, fill, plural, openKey, safeUrl, work } from "./ui.js";
 import { libraryMap, groupColor } from "./charts.js";
 import { markdown, events } from "./chat.js";
+import { scopeWords } from "./organize.js";
 
 const back = () => el("button", { class: "text", onclick: () => { location.hash = ""; } }, "Back to your library");
 const paperLink = (id, title) => el("a", { class: "t", href: "#paper=" + id }, title || "Untitled");
@@ -22,26 +23,31 @@ function marked(s) {
 }
 
 // ---- search ----
-export async function searchView(box, q) {
+/** `scope` narrows it to a collection, tag or status, as in "collection=3". */
+export async function searchView(box, q, scope) {
+  const more = scope && "&" + scope;
   const input = el("input", { type: "search", value: q, placeholder: "Words, or a \"phrase in quotes\"", "aria-label": "Search your papers" });
   const out = el("div");
-  fill(box, back(), el("h1", {}, "Search your library"),
-    el("form", { class: "row find", onsubmit: (e) => { e.preventDefault(); const v = input.value.trim(); if (v) location.hash = "#search=" + encodeURIComponent(v); } },
+  fill(box, back(), el("h1", {}, "Search your library"), scope && el("p", { class: "soft" }, `Only in ${scopeWords(scope)}. `, el("button", { class: "text", onclick: () => { location.hash = "#search=" + encodeURIComponent(input.value.trim() || q); } }, "Search everything")),
+    el("form", { class: "row find", onsubmit: (e) => { e.preventDefault(); const v = input.value.trim(); if (v) location.hash = "#search=" + encodeURIComponent(v) + more; } },
       input, el("button", { class: "solid" }, "Search")), out);
   input.focus();
-  if (!q) return fill(out, el("p", { class: "soft" }, "Searches the full text of every paper with a PDF, and the titles, authors and abstracts of all of them."));
+  if (!q) return fill(out, el("p", { class: "soft" }, "Searches the full text of every paper with a PDF, the titles, authors and abstracts of all of them, and your notes."));
   fill(out, el("p", { class: "soft", role: "status" }, "Searching…"));
   let d;
-  try { d = await api("/search?q=" + encodeURIComponent(q)); } catch (e) { return fill(out, el("p", { class: "warn" }, e.message)); }
+  try { d = await api("/search?q=" + encodeURIComponent(q) + more); } catch (e) { return fill(out, el("p", { class: "warn" }, e.message)); }
   if (!box.contains(out)) return;
   const head = d.items.length
-    ? `${plural(d.items.length, "paper")} ${d.mode === "any" ? "match some of the words. None has all of them" : "match"}.`
+    ? `${plural(d.items.length, "paper")} ${d.mode === "any" ? (d.items.length === 1 ? "matches" : "match") + " some of the words. None has all of them" : d.items.length === 1 ? "matches" : "match"}.`
     : "Nothing matches. Try fewer or different words.";
   fill(out, el("p", { class: "soft" }, head, ` ${plural(d.searched, "paper")} with text searched.`),
     el("ul", { class: "works" }, d.items.map((it) => el("li", {},
       paperLink(it.id, it.work.title),
       el("span", { class: "small soft" }, byline(it.work)),
       it.in_details && el("span", { class: "small" }, "The title, authors or abstract match."),
+      it.notes.slice(0, 5).map((n) => el("div", { class: "notes" }, el("div", { class: "hit mine hl-" + n.color }, el("span", { class: "tag" }, "Your note"), " ", n.page > 0 && goChip(it.id, n.page, n.quote), " ",
+        n.quote && el("span", {}, "“", marked(n.marked_quote), "” "), n.marked_note && el("strong", {}, marked(n.marked_note))))),
+      it.notes.length > 5 && el("span", { class: "small soft" }, `And ${plural(it.notes.length - 5, "more note")}.`),
       it.hits.map((h) => el("div", { class: "hit" }, goChip(it.id, h.page, (h.snippet.match(/\u0002([^\u0003]+)\u0003/) || [])[1]), " ", el("span", {}, marked(h.snippet)))),
       it.count > it.hits.length && el("span", { class: "small soft" }, `And ${plural(it.count - it.hits.length, "more passage")}.`)))));
 }
@@ -185,15 +191,16 @@ export async function askView(box, ids) {
 }
 
 // ---- the map ----
-export async function mapView(box) {
-  fill(box, back(), el("h1", {}, "Map of your library"), el("p", { class: "soft", role: "status" }, "Working out how your papers connect…"));
+export async function mapView(box, scope) {
+  const hash = location.hash, title = scope ? "Map of these papers" : "Map of your library";
+  fill(box, back(), el("h1", {}, title), el("p", { class: "soft", role: "status" }, "Working out how your papers connect…"));
   let d;
-  try { d = await api("/map"); } catch (e) { return fill(box, back(), el("h1", {}, "Map of your library"), el("p", { class: "warn" }, e.message)); }
-  if (location.hash !== "#map") return;
-  const head = [back(), el("h1", {}, "Map of your library")];
+  try { d = await api("/map?" + scope); } catch (e) { return fill(box, back(), el("h1", {}, title), el("p", { class: "warn" }, e.message)); }
+  if (location.hash !== hash) return;
+  const head = [back(), el("h1", {}, title), scope && el("p", { class: "soft" }, `Only ${scopeWords(scope)}.`)];
   if (d.nodes.length < 2) {
     return fill(box, head, el("p", {}, "The map needs at least two papers that are matched to published records."),
-      d.unmapped > 0 && el("p", { class: "soft" }, `${plural(d.unmapped, "paper")} in your library ${d.unmapped === 1 ? "isn’t" : "aren’t"} matched to a record, so ${d.unmapped === 1 ? "its" : "their"} citations are unknown.`));
+      d.unmapped > 0 && el("p", { class: "soft" }, `${plural(d.unmapped, "paper")} ${scope ? "here" : "in your library"} ${d.unmapped === 1 ? "isn’t" : "aren’t"} matched to a record, so ${d.unmapped === 1 ? "its" : "their"} citations are unknown.`));
   }
   const cites = d.edges.filter((e) => e.cites).length;
   const loose = d.nodes.filter((n) => n.group == null);
@@ -204,7 +211,7 @@ export async function mapView(box) {
     (warnings(d)),
     libraryMap(d, { open: (id) => { location.hash = "#paper=" + id; }, openMissing: (w) => openPaper(openKey(w)) }),
     el("p", { class: "small soft" }, "Groups come from citations and shared references, and are named after the topic most of their papers share. Hover over a dot for its title, or click to open it."),
-    missing.length > 0 && el("section", { class: "sec" }, el("h2", {}, "Often cited by your papers, but not in your library"),
+    missing.length > 0 && el("section", { class: "sec" }, el("h2", {}, scope ? "Often cited by these papers, but not among them" : "Often cited by your papers, but not in your library"),
       el("p", { class: "small soft" }, "Papers that several of yours build on. They may be worth reading, or adding."),
       el("ul", { class: "works" }, missing.map((m) => {
         const li = work(m.work, { open: () => openPaper(openKey(m.work)) });

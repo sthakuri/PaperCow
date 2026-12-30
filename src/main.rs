@@ -5,6 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod availability;
+mod backup;
 mod cite;
 mod config;
 mod db;
@@ -22,6 +23,8 @@ mod papers;
 mod pdf;
 mod review;
 mod score;
+mod second;
+mod shelf;
 mod sources;
 mod stance;
 mod statcheck;
@@ -76,6 +79,8 @@ pub struct Inner {
     pub checking: AtomicBool,
     /// Why the .bib file could not be written, if so.
     pub bib_problem: Mutex<Option<String>>,
+    /// Something to tell the user once, on the library page.
+    notice: Mutex<Option<String>>,
 }
 pub type App = Arc<Inner>;
 
@@ -119,15 +124,17 @@ fn run() -> anyhow::Result<()> {
         }
     };
     std::fs::create_dir_all(dir.join("pdf"))?;
+    let rt = tokio::runtime::Runtime::new()?;
+    // The port comes first: when it is taken, the library is probably open there.
+    let listener = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", args.port)))
+        .with_context(|| format!("Port {} is taken, perhaps by PaperCow already running. Close it, or start with --port {}.", args.port, args.port.wrapping_add(1)))?;
+    let notice = backup::apply(&dir).unwrap_or_else(|e| Some(format!("Your backup could not be restored yet: {e}. PaperCow will try again the next time it starts.")));
     let conn = Arc::new(Mutex::new(db::open(&dir)?));
     let app: App = Arc::new(Inner {
         http: http::Http::new(conn.clone())?, db: conn, eps: Endpoints::from_env(),
         settings: RwLock::new(Settings::load(&dir)?), dir: dir.clone(), syncing: AtomicBool::new(false), s2_key_refused: AtomicBool::new(false),
-        checking: AtomicBool::new(false), bib_problem: Mutex::new(None),
+        checking: AtomicBool::new(false), bib_problem: Mutex::new(None), notice: Mutex::new(notice),
     });
-    let rt = tokio::runtime::Runtime::new()?;
-    let listener = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", args.port)))
-        .with_context(|| format!("Port {} is taken, perhaps by PaperCow already running. Close it, or start with --port {}.", args.port, args.port.wrapping_add(1)))?;
     let mut url = format!("http://127.0.0.1:{}/", listener.local_addr()?.port());
     let stop = if window { "Close the window to stop." } else { "Press Ctrl+C to stop." };
     println!("PaperCow is running at {url}\nLibrary: {}\n{stop}", dir.display());
@@ -162,6 +169,11 @@ fn carry_over(old: &std::path::Path, new: &std::path::Path) -> PathBuf {
 fn router(app: App) -> Router {
     Router::new()
         .route("/api/library", get(library))
+        .route("/api/labels", post(label))
+        .route("/api/collections", post(collection_new))
+        .route("/api/collections/{id}", post(collection_edit).delete(collection_delete))
+        .route("/api/backup", get(backup_file))
+        .route("/api/restore", post(restore).delete(restore_cancel).layer(DefaultBodyLimit::disable()))
         .route("/api/search", get(search_all))
         .route("/api/compare", get(compare))
         .route("/api/ask", post(ask))
@@ -175,6 +187,11 @@ fn router(app: App) -> Router {
         .route("/api/following/{id}", delete(unfollow))
         .route("/api/reviews", get(reviews).post(review_new))
         .route("/api/reviews/{id}", get(review_get).post(review_edit).delete(review_delete))
+        .route("/api/reviews/shared", post(review_shared))
+        .route("/api/reviews/{id}/share.json", get(review_share))
+        .route("/api/reviews/{id}/conflicts", get(review_conflicts))
+        .route("/api/reviews/{id}/settle/{item}", post(review_settle))
+        .route("/api/reviews/{id}/second", delete(review_alone))
         .route("/api/reviews/{id}/items", get(review_items))
         .route("/api/reviews/{id}/items/{item}", post(review_decide))
         .route("/api/reviews/{id}/add", post(review_add))
@@ -291,14 +308,82 @@ mod tests {
 
 // ---- library ----
 
-async fn library(State(a): State<App>) -> Out { Ok(Json(json!({"papers": db::all(&a.db())?}))) }
+async fn library(State(a): State<App>) -> Out {
+    let c = a.db();
+    Ok(Json(json!({"papers": db::all(&c)?, "labels": shelf::labels(&c)?, "collections": shelf::collections(&c)?, "notice": a.notice.lock().unwrap().take()})))
+}
+
+async fn label(State(a): State<App>, Json(x): Json<shelf::Change>) -> Out {
+    shelf::change(&mut a.db(), &x)?;
+    let c = a.db();
+    Ok(Json(json!({"labels": shelf::labels(&c)?, "collections": shelf::collections(&c)?})))
+}
+async fn collection_new(State(a): State<App>, Json(v): Json<Value>) -> Out {
+    let id = shelf::create(&a.db(), v["name"].as_str().unwrap_or(""))?;
+    Ok(Json(json!({"id": id, "collections": shelf::collections(&a.db())?})))
+}
+async fn collection_edit(State(a): State<App>, Path(id): Path<i64>, Json(v): Json<Value>) -> Out {
+    if let Some(n) = v["name"].as_str() { shelf::rename(&a.db(), id, n)? }
+    if let Some(p) = v["bib_file"].as_str() {
+        let p = p.trim().trim_matches('"');
+        cite::check_place(p)?;
+        cite::check_free(&a, p, Some(id))?;
+        shelf::set_bib(&a.db(), id, p)?;
+    }
+    Ok(Json(json!({"collections": shelf::collections(&a.db())?})))
+}
+async fn collection_delete(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    shelf::delete(&a.db(), id)?;
+    Ok(Json(json!({})))
+}
+
+// ---- backup ----
+
+async fn backup_file(State(a): State<App>) -> Out<Response> {
+    let dir = a.dir.clone();
+    // Built on disk, in a file without a name that goes away by itself, so its size is known and errors show in time.
+    let (f, len) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        use std::io::Seek;
+        let mut f = tempfile::tempfile_in(&dir)?;
+        backup::write(&dir, &mut f).context("The backup could not be made")?;
+        let len = f.seek(std::io::SeekFrom::End(0))?;
+        f.rewind()?;
+        Ok((f, len))
+    }).await?.map_err(|e| anyhow!("{e:#}"))?;
+    let stream = futures_util::stream::unfold(tokio::fs::File::from_std(f), |mut f| async move {
+        use tokio::io::AsyncReadExt;
+        let mut b = vec![0; 256 * 1024];
+        match f.read(&mut b).await { Ok(0) => None, Ok(n) => { b.truncate(n); Some((Ok(b), f)) } Err(e) => Some((Err(e), f)) }
+    });
+    let name = format!("attachment; filename=\"papercow-backup-{}.zip\"", insight::iso_day(http::now()));
+    Ok(([(header::CONTENT_TYPE, "application/zip".to_string()), (header::CONTENT_LENGTH, len.to_string()), (header::CONTENT_DISPOSITION, name), (header::CACHE_CONTROL, "no-store".into())], axum::body::Body::from_stream(stream)).into_response())
+}
+
+/// Check a backup and keep it ready. It takes the library's place at the next start.
+async fn restore(State(a): State<App>, mut m: Multipart) -> Out {
+    use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+    while let Some(mut part) = m.next_field().await? {
+        if part.name() != Some("file") { continue }
+        let mut f = tokio::fs::File::from_std(tempfile::tempfile_in(&a.dir)?);
+        while let Some(b) = part.chunk().await? { f.write_all(&b).await? }
+        f.flush().await?;
+        f.rewind().await?;
+        let (f, dir) = (f.into_std().await, a.dir.clone());
+        return Ok(Json(tokio::task::spawn_blocking(move || backup::stage(&dir, f)).await??));
+    }
+    Err(anyhow!("No file was sent").into())
+}
+async fn restore_cancel(State(a): State<App>) -> Out {
+    backup::cancel(&a.dir)?;
+    Ok(Json(json!({})))
+}
 
 fn one(a: &App, id: i64, notes: Vec<String>) -> Out {
     let p = db::get(&a.db(), id)?;
     let q = insight::topic_query(&p);
     let (key, w) = (db::cite_key(&a.db(), id, &p.work)?, &p.work);
     let watched = if w.id.is_empty() { None } else { follow::following(&a.db(), "paper", &w.id)? };
-    let mut v = json!({"paper": p, "notes": notes, "bibtex": cite::bibtex(w, &key), "watch": watched, "preprint": p.matched && w.is_preprint()});
+    let mut v = json!({"paper": p, "notes": notes, "bibtex": cite::bibtex(w, &key), "watch": watched, "labels": shelf::labels_of(&a.db(), id)?, "preprint": p.matched && w.is_preprint()});
     v["paper"]["topic_query"] = json!(q);
     v["paper"]["printed_refs"] = json!(textscan::references(&p.pages).len());
     v["paper"]["cite_style"] = json!(textscan::cite_style(&p.pages));
@@ -509,7 +594,7 @@ async fn all_notes(State(a): State<App>) -> Out<Response> { Ok(file("papercow-no
 
 // ---- citations ----
 
-/// `?format=bib` and so on, for the whole library, `&ids=1,2`, or what a `&review=1` included. `&save=1` downloads a file.
+/// `?format=bib` and so on, for the whole library or a `&collection=1`, `&tag=x` or `&status=done` of it, `&ids=1,2`, or what a `&review=1` included. `&save=1` downloads a file.
 async fn export(State(a): State<App>, Query(q): Q) -> Out<Response> {
     let format = pick(&q, "format", &cite::FORMATS);
     let list = match (q.get("review"), q.get("ids")) {
@@ -518,7 +603,7 @@ async fn export(State(a): State<App>, Query(q): Q) -> Out<Response> {
             let ids: Vec<i64> = l.split(',').map(|x| x.trim().parse()).collect::<Result<_, _>>().map_err(|_| anyhow!("Unknown paper"))?;
             cite::from_library(&a.db(), Some(&ids))?
         }
-        _ => cite::from_library(&a.db(), None)?,
+        _ => { let c = a.db(); cite::from_library(&c, shelf::scope(&c, &q)?.as_deref())? }
     };
     if list.is_empty() { return Err(anyhow!("There are no papers to cite").into()) }
     let text = cite::export(&list, format)?;
@@ -594,6 +679,26 @@ async fn review_decide(State(a): State<App>, Path((id, item)): Path<(i64, i64)>,
     review::decide(&a.db(), id, item, &d)?;
     review_get(State(a), Path(id)).await
 }
+/// The records for a colleague; with `&name=`, the decisions made here too.
+async fn review_share(State(a): State<App>, Path(id): Path<i64>, Query(q): Q) -> Out<Response> {
+    let name = q.get("name").map(String::as_str);
+    let text = second::share(&a.db(), id, name)?;
+    Ok(file(if name.is_some() { "review-decisions.papercow.json" } else { "review-records.papercow.json" }, "application/json", text))
+}
+async fn review_shared(State(a): State<App>, m: Multipart) -> Out {
+    let b = read_file(m).await?.1;
+    Ok(Json(second::import(&mut a.db(), &b)?))
+}
+async fn review_conflicts(State(a): State<App>, Path(id): Path<i64>) -> Out { Ok(Json(json!({"items": second::conflicts(&a.db(), id)?}))) }
+async fn review_settle(State(a): State<App>, Path((id, item)): Path<(i64, i64)>, Json(d): Json<review::Decision>) -> Out {
+    second::settle(&mut a.db(), id, item, &d)?;
+    review_get(State(a), Path(id)).await
+}
+async fn review_alone(State(a): State<App>, Path(id): Path<i64>) -> Out {
+    second::forget(&a.db(), id)?;
+    review_get(State(a), Path(id)).await
+}
+
 fn source_of(q: &HashMap<String, String>) -> (&str, &str) { let g = |k: &str| q.get(k).map_or("", |v| v.as_str()); (g("source"), g("kind")) }
 
 /// Papers of the library, all or `ids`, as records of the review.
@@ -625,13 +730,16 @@ async fn review_csv(State(a): State<App>, Path(id): Path<i64>) -> Out<Response> 
 // ---- across the library ----
 
 async fn search_all(State(a): State<App>, Query(q): Q) -> Out {
-    Ok(Json(library::search(&a.db(), q.get("q").map_or("", |s| s.as_str()))?))
+    Ok(Json({ let c = a.db(); library::search(&c, q.get("q").map_or("", |s| s.as_str()), shelf::scope(&c, &q)?.as_deref())? }))
 }
 async fn compare(State(a): State<App>, Query(q): Q) -> Out {
     let ids = library::ids(q.get("ids").map_or("", |s| s.as_str()))?;
     Ok(Json(library::compare(&a.db(), &ids)?))
 }
-async fn map(State(a): State<App>) -> Out { Ok(Json(library::map(&a).await?)) }
+async fn map(State(a): State<App>, Query(q): Q) -> Out {
+    let only = shelf::scope(&a.db(), &q)?;
+    Ok(Json(library::map(&a, only.as_deref()).await?))
+}
 
 #[derive(Deserialize)]
 struct Ask { ids: Vec<i64>, input: String, #[serde(default)] history: Vec<(String, String)> }
@@ -744,7 +852,7 @@ async fn settings(State(a): State<App>) -> Out {
     Ok(Json(json!({
         "provider": e.provider, "model": s.model, "default_claude_model": config::DEFAULT_CLAUDE_MODEL, "openai_base": s.openai_base, "context_chars": s.context_chars,
         "has": {"openalex_key": !e.openalex_key.is_empty(), "s2_key": !e.s2_key.is_empty(), "anthropic_key": !e.anthropic_key.is_empty(), "openai_key": !e.openai_key.is_empty()},
-        "bib_file": s.bib_file, "bib_problem": a.bib_problem.lock().unwrap().clone(), "auto_check": !s.no_auto_check,
+        "bib_file": s.bib_file, "bib_problem": a.bib_problem.lock().unwrap().clone(), "auto_check": !s.no_auto_check, "restore_pending": backup::pending(&a.dir),
         "ai_ready": e.ai_ready(), "data_dir": a.dir.display().to_string(),
         "s2_key_refused": !e.s2_key.is_empty() && a.s2_key_refused.load(Ordering::Relaxed),
         "zotero": {"mode": s.zotero_mode, "user": s.zotero_user, "has_key": !e.zotero_key.is_empty(),
@@ -770,7 +878,7 @@ async fn save_settings(State(a): State<App>, _h: HeaderMap, Json(v): Json<Value>
                           ("zotero_collection", &mut n.zotero_collection), ("zotero_collection_name", &mut n.zotero_collection_name)] {
             if let Some(x) = v[k].as_str() { *slot = x.trim().to_string() }
         }
-        if let Some(p) = v["bib_file"].as_str() { n.bib_file = p.trim().trim_matches('"').to_string(); if n.bib_file != s.bib_file { cite::check_place(&n.bib_file)? } }
+        if let Some(p) = v["bib_file"].as_str() { n.bib_file = p.trim().trim_matches('"').to_string(); if n.bib_file != s.bib_file { cite::check_place(&n.bib_file)?; cite::check_free(&a, &n.bib_file, None)? } }
         if let Some(on) = v["auto_check"].as_bool() { n.no_auto_check = !on }
         if !matches!(n.zotero_mode.as_str(), "" | "local" | "web") { return Err(anyhow!("Unknown Zotero connection").into()) }
         if !n.zotero_user.bytes().all(|b| b.is_ascii_digit()) { return Err(anyhow!("The Zotero user ID is a number. It is shown on zotero.org/settings/keys.").into()) }

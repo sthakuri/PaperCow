@@ -214,7 +214,7 @@ pub fn list(c: &Connection) -> Result<Vec<Value>> {
 fn title_ok(t: &str) -> Result<&str> { let t = t.trim(); if t.is_empty() { bail!("Give the review a title") } Ok(t) }
 
 pub fn create(c: &Connection, title: &str, question: &str) -> Result<i64> {
-    c.execute("INSERT INTO reviews(title,question,at) VALUES(?1,?2,?3)", params![title_ok(title)?, question.trim(), now()])?;
+    c.execute("INSERT INTO reviews(title,question,at,uid,copy) VALUES(?1,?2,?3,lower(hex(randomblob(12))),lower(hex(randomblob(12))))", params![title_ok(title)?, question.trim(), now()])?;
     Ok(c.last_insert_rowid())
 }
 pub fn rename(c: &Connection, id: i64, title: &str, question: &str) -> Result<()> {
@@ -240,7 +240,7 @@ pub fn add(c: &mut Connection, review: i64, works: &[Work], source: &str, kind: 
         let dup = seen.find(w);
         // Records found by other methods were picked by hand, so PRISMA doesn't have them screened by title.
         let screen = if kind == "other" { "include" } else { "" };
-        t.execute("INSERT INTO review_items(review_id,work,source,kind,dup_of,screen) VALUES(?1,?2,?3,?4,?5,?6)", params![review, serde_json::to_string(w)?, source, kind, dup, screen])?;
+        t.execute("INSERT INTO review_items(review_id,work,source,kind,dup_of,screen,uid) VALUES(?1,?2,?3,?4,?5,?6,lower(hex(randomblob(12))))", params![review, serde_json::to_string(w)?, source, kind, dup, screen])?;
         if dup.is_some() { dups += 1 } else { seen.add(t.last_insert_rowid(), w) }
     }
     t.commit()?;
@@ -264,13 +264,13 @@ pub fn remove_source(c: &mut Connection, review: i64, source: &str, kind: &str) 
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct Decision {
     /// "screen" (title and abstract), "full" (full text), "duplicate" or "note".
-    stage: String,
-    #[serde(default)] decision: String,
-    #[serde(default)] reason: String,
-    #[serde(default)] note: String,
+    pub stage: String,
+    #[serde(default)] pub decision: String,
+    #[serde(default)] pub reason: String,
+    #[serde(default)] pub note: String,
 }
 
 /// Record a decision. An empty one takes the earlier decision back.
@@ -368,7 +368,7 @@ pub fn get(c: &Connection, id: i64) -> Result<Value> {
         let n: i64 = c.query_row(&format!("SELECT COUNT(*) FROM review_items WHERE review_id=?1 AND {}", condition(v)?), [id], |r| r.get(0))?;
         views.insert(v.into(), json!(n));
     }
-    Ok(json!({"id": id, "title": title, "question": question, "main": main, "other": other, "views": views}))
+    Ok(json!({"id": id, "title": title, "question": question, "main": main, "other": other, "views": views, "second": crate::second::summary(c, id)?}))
 }
 
 /// Every record with its decisions, for a spreadsheet or a supplement.
@@ -376,17 +376,19 @@ pub fn csv(c: &Connection, id: i64) -> Result<String> {
     head(c, id)?;
     // A leading = + - @ would be run as a formula by spreadsheet programs.
     let q = |s: &str| { let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.into() }; format!("\"{}\"", s.replace('"', "\"\"")) };
-    let mut o = String::from("\u{feff}Title,Authors,Year,Venue,DOI,Source,Kind of source,Duplicate,Title and abstract,Full text,Reason,Note\r\n");
-    let mut s = c.prepare(&format!("SELECT {COLS},dup_of IS NOT NULL FROM review_items WHERE review_id=?1 ORDER BY id"))?;
-    for r in s.query_map([id], |r| Ok((item(r)?, r.get::<_, bool>(8)?)))? {
-        let (v, dup) = r?;
+    let mut o = String::from("\u{feff}Title,Authors,Year,Venue,DOI,Source,Kind of source,Duplicate,Title and abstract,Full text,Reason,Note,Second screener: title and abstract,Second screener: full text,Second screener: reason\r\n");
+    let mut s = c.prepare(&format!("SELECT {COLS},dup_of IS NOT NULL,(SELECT json_array(screen,full,reason) FROM review_second WHERE item_id=review_items.id) FROM review_items WHERE review_id=?1 ORDER BY id"))?;
+    for r in s.query_map([id], |r| Ok((item(r)?, r.get::<_, bool>(8)?, r.get::<_, Option<String>>(9)?)))? {
+        let (v, dup, second) = r?;
+        let second: Vec<String> = second.and_then(|x| serde_json::from_str(&x).ok()).unwrap_or_else(|| vec![String::new(); 3]);
+        let said = |x: &str| match x { "include" => "Included", "exclude" => "Excluded", "missing" => "Not retrieved", "duplicate" => "Duplicate", _ => "" }.to_string();
         let w: Work = serde_json::from_value(v["work"].clone()).unwrap_or_default();
         let t = |k: &str| v[k].as_str().unwrap_or("").to_string();
         let stage = |x: String| match x.as_str() { _ if dup => String::new(), "include" => "Included".into(), "exclude" => "Excluded".into(), "missing" => "Not retrieved".into(), _ => "Not decided".into() };
         let full = if t("screen") == "include" { stage(t("full")) } else { String::new() };
         let screen = if t("kind") == "other" { String::new() } else { stage(t("screen")) };
         let row = [w.title.clone(), w.authors.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join("; "), w.year.map(|y| y.to_string()).unwrap_or_default(), w.venue, w.doi,
-            t("source"), t("kind"), if dup { "Yes" } else { "No" }.into(), screen, full, t("reason"), t("note")];
+            t("source"), t("kind"), if dup { "Yes" } else { "No" }.into(), screen, full, t("reason"), t("note"), said(&second[0]), said(&second[1]), second[2].clone()];
         o += &row.iter().map(|x| q(x)).collect::<Vec<_>>().join(",");
         o += "\r\n";
     }

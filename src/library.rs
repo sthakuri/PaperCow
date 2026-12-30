@@ -42,26 +42,31 @@ fn fts_query(q: &str, any: bool) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(if any { " OR " } else { " " }))
 }
 
-/// Papers whose text, title, authors or abstract match, each with its best passages.
-pub fn search(c: &Connection, q: &str) -> Result<Value> {
+/// Papers whose text, title, authors, abstract or notes match, each with its best passages. `only` limits it to some papers.
+pub fn search(c: &Connection, q: &str, only: Option<&[i64]>) -> Result<Value> {
     let q = q.trim();
     let Some(all) = fts_query(q, false) else { bail!("Type a word or a phrase to search for") };
-    let papers = db::all(c)?;
+    let mut papers = db::all(c)?;
+    papers.retain(|p| only.is_none_or(|l| l.contains(&p.id)));
     let mut mode = "all";
-    let mut hits = db::find_text(c, &all, 400)?;
+    let mut hits = db::find_text(c, &all, only, 400)?;
+    let mut notes = db::find_notes(c, &all, only, 200)?;
     let words: Vec<String> = q.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 1).map(squash).collect();
     let in_details = |p: &Paper| {
         let hay = squash(&format!("{} {} {}", p.work.title, p.work.authors.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(" "), p.work.abstract_text));
         !words.is_empty() && words.iter().all(|w| hay.contains(w.as_str()))
     };
-    if hits.is_empty() && !papers.iter().any(in_details) {
+    if hits.is_empty() && notes.is_empty() && !papers.iter().any(in_details) {
         if let Some(any) = fts_query(q, true).filter(|a| *a != all) {
-            hits = db::find_text(c, &any, 400)?;
+            hits = db::find_text(c, &any, only, 400)?;
+            notes = db::find_notes(c, &any, only, 200)?;
             mode = "any";
         }
     }
-    // Keep the order of the best match; up to three passages each.
+    // What the user wrote themselves comes first, then the best match; up to three passages each.
     let mut order: Vec<i64> = vec![];
+    let mut noted: HashMap<i64, Vec<Value>> = HashMap::new();
+    for (id, n) in notes { if !order.contains(&id) { order.push(id) } noted.entry(id).or_default().push(n) }
     let mut by: HashMap<i64, Vec<Value>> = HashMap::new();
     let mut count: HashMap<i64, usize> = HashMap::new();
     for (id, page, snip) in hits {
@@ -72,7 +77,7 @@ pub fn search(c: &Connection, q: &str) -> Result<Value> {
     }
     for p in papers.iter().filter(|p| mode == "all" && in_details(p)) { if !order.contains(&p.id) { order.push(p.id) } }
     let items: Vec<Value> = order.iter().filter_map(|id| papers.iter().find(|p| p.id == *id)).map(|p| json!({
-        "id": p.id, "work": short(&p.work), "in_details": in_details(p),
+        "id": p.id, "work": short(&p.work), "in_details": in_details(p), "notes": noted.get(&p.id).cloned().unwrap_or_default(),
         "hits": by.get(&p.id).cloned().unwrap_or_default(), "count": count.get(&p.id).copied().unwrap_or(0),
     })).collect();
     Ok(json!({"query": q, "mode": mode, "items": items, "searched": papers.iter().filter(|p| p.text_chars > 0).count()}))
@@ -146,8 +151,9 @@ pub fn check_quotes(papers: &[Paper], answer: &str) -> Vec<Value> {
 
 /// How the library's papers connect: who cites whom, groups of papers that
 /// build on the same work, and the papers many of them cite that aren't in the library.
-pub async fn map(app: &App) -> Result<Value> {
-    let all = db::all(&app.db())?;
+pub async fn map(app: &App, only: Option<&[i64]>) -> Result<Value> {
+    let mut all = db::all(&app.db())?;
+    all.retain(|p| only.is_none_or(|l| l.contains(&p.id)));
     let papers: Vec<&Paper> = all.iter().filter(|p| p.matched && !p.work.id.is_empty()).collect();
     let pos: HashMap<&str, usize> = papers.iter().enumerate().map(|(i, p)| (p.work.id.as_str(), i)).collect();
     let refs: Vec<HashSet<&str>> = papers.iter().map(|p| p.work.refs.iter().map(String::as_str).collect()).collect();

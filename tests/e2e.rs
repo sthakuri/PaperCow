@@ -232,13 +232,17 @@ async fn start(port: u16) -> (String, tempfile::TempDir, Running, String) {
     let up = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(axum::serve(l, mock(up.clone(), sample_pdf())).into_future());
     let dir = tempfile::tempdir().unwrap();
+    let (base, run) = launch(port, dir.path(), &up).await;
+    (base, dir, run, up)
+}
+async fn launch(port: u16, dir: &std::path::Path, up: &str) -> (String, Running) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_papercow"));
-    c.args(["--no-open", "--port", &port.to_string(), "--data-dir"]).arg(dir.path()).stdout(Stdio::null()).env("PAPERCOW_ALLOW_LOCAL", "1").env("NO_PROXY", "127.0.0.1");
-    for k in ["OPENALEX", "S2", "ARXIV_API", "ARXIV_WEB", "CROSSREF", "GOOGLE_NEWS", "HN", "GITHUB", "GITLAB", "ZENODO", "HF", "OSF", "ANTHROPIC", "ZOTERO"] { c.env(format!("PAPERCOW_{k}_URL"), &up); }
+    c.args(["--no-open", "--port", &port.to_string(), "--data-dir"]).arg(dir).stdout(Stdio::null()).env("PAPERCOW_ALLOW_LOCAL", "1").env("NO_PROXY", "127.0.0.1");
+    for k in ["OPENALEX", "S2", "ARXIV_API", "ARXIV_WEB", "CROSSREF", "GOOGLE_NEWS", "HN", "GITHUB", "GITLAB", "ZENODO", "HF", "OSF", "ANTHROPIC", "ZOTERO"] { c.env(format!("PAPERCOW_{k}_URL"), up); }
     for k in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENALEX_API_KEY", "S2_API_KEY", "ZOTERO_API_KEY"] { c.env_remove(k); }
     let run = Running(c.spawn().unwrap());
     let base = format!("http://127.0.0.1:{port}/api");
-    for _ in 0..100 { if client().get(format!("{base}/library")).send().await.is_ok() { return (base, dir, run, up) } tokio::time::sleep(Duration::from_millis(50)).await }
+    for _ in 0..100 { if client().get(format!("{base}/library")).send().await.is_ok() { return (base, run) } tokio::time::sleep(Duration::from_millis(50)).await }
     panic!("the program did not start");
 }
 fn client() -> reqwest::Client { reqwest::Client::builder().no_proxy().build().unwrap() }
@@ -382,7 +386,7 @@ async fn opens_a_doi_and_fills_every_panel() {
 
 #[tokio::test]
 async fn ai_answers_are_checked_against_the_pdf() {
-    let (b, d, _r, _) = start(7492).await;
+    let (b, _d, _r, _) = start(7492).await;
     let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(sample_pdf()).file_name("x.pdf"));
     let v: Value = client().post(format!("{b}/upload")).header("x-papercow", "1").multipart(form).send().await.unwrap().json().await.unwrap();
     assert_eq!(v["paper"]["matched"], true, "an uploaded PDF is recognised by its title: {v}");
@@ -587,6 +591,58 @@ async fn follows_preprints_notes_and_citations() {
 }
 
 #[tokio::test]
+async fn sorts_the_library_and_moves_it_by_backup() {
+    let (b, d, run, up) = start(7498).await;
+    let a = p(format!("{b}/open"), json!({"input": "10.1145/1542476.1542528"})).await.1["paper"]["id"].as_i64().unwrap();
+    let z = p(format!("{b}/open"), json!({"input": "10.5555/301"})).await.1["paper"]["id"].as_i64().unwrap();
+    let k = p(format!("{b}/collections"), json!({"name": "Thesis"})).await.1["id"].as_i64().unwrap();
+    assert_eq!(p(format!("{b}/collections"), json!({"name": "thesis"})).await.0, 400);
+    let (st, l) = p(format!("{b}/labels"), json!({"ids": [z], "add": [k], "tag": ["jit"], "status": "done"})).await;
+    assert_eq!((st, &l["labels"][z.to_string()]), (200, &json!({"collections": [k], "tags": ["jit"], "status": "done"})), "{l}");
+    assert_eq!(l["collections"][0]["count"], 1);
+    assert_eq!(g(format!("{b}/papers/{z}")).await["labels"]["status"], "done");
+
+    // Search, map and citations of one collection; and its own .bib file.
+    p(format!("{b}/papers/{a}/notes"), json!({"page": 1, "quote": "finds hot loops", "note": "Compare with zebra stripes"})).await;
+    let s = g(format!("{b}/search?q=zebra")).await;
+    assert_eq!((s["items"][0]["id"].as_i64(), s["items"][0]["notes"][0]["marked_note"].as_str()), (Some(a), Some("Compare with \u{2}zebra\u{3} stripes")), "{s}");
+    assert!(g(format!("{b}/search?q=zebra&collection={k}")).await["items"].as_array().unwrap().is_empty());
+    assert!(g(format!("{b}/search?q=SunSpider&tag=jit")).await["items"].as_array().unwrap().is_empty());
+    assert_eq!(g(format!("{b}/map?collection={k}")).await["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(g(format!("{b}/export?format=bib&status=unread")).await["count"], 1);
+    let bib = d.path().join("thesis.bib");
+    assert_eq!(p(format!("{b}/collections/{k}"), json!({"bib_file": bib})).await.0, 200);
+    let read = || std::fs::read_to_string(&bib).unwrap();
+    assert_eq!(read().matches("@inproceedings").count(), 1);
+    assert_eq!(p(format!("{b}/settings"), json!({"bib_file": bib})).await.0, 400, "one file can't follow two lists");
+    p(format!("{b}/labels"), json!({"ids": [a], "add": [k]})).await;
+    assert_eq!(read().matches("@inproceedings").count(), 2);
+
+    // Back up, change the library, restore, and start again.
+    let r = client().get(format!("{b}/backup")).send().await.unwrap().error_for_status().unwrap();
+    assert!(r.headers()["content-disposition"].to_str().unwrap().contains("papercow-backup-"));
+    let zip = r.bytes().await.unwrap().to_vec();
+    del(format!("{b}/papers/{a}")).await;
+    let send = |bytes: Vec<u8>| { let b = b.clone(); async move {
+        let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(bytes).file_name("b.zip"));
+        client().post(format!("{b}/restore")).header("x-papercow", "1").multipart(form).send().await.unwrap()
+    } };
+    assert_eq!(send(b"junk".to_vec()).await.status(), 400);
+    let r: Value = send(zip).await.json().await.unwrap();
+    assert_eq!(r["papers"], 2, "{r}");
+    assert_eq!(g(format!("{b}/settings")).await["restore_pending"], true);
+    assert_eq!(g(format!("{b}/library")).await["papers"].as_array().unwrap().len(), 1, "not until the next start");
+    drop(run);
+    let (b, _run) = launch(7498, d.path(), &up).await;
+    let l = g(format!("{b}/library")).await;
+    // `launch` asked once already, and the message is shown only once.
+    assert_eq!((l["papers"].as_array().unwrap().len(), l["collections"][0]["bib_file"].as_str()), (2, Some("")), "{}", l["collections"]);
+    assert_eq!(g(format!("{b}/search?q=zebra")).await["items"][0]["notes"].as_array().unwrap().len(), 1);
+    assert!(client().get(format!("{b}/papers/{a}/pdf")).send().await.unwrap().status().is_success());
+    assert_eq!(g(format!("{b}/settings")).await["restore_pending"], false);
+}
+
+#[tokio::test]
 async fn runs_a_systematic_review() {
     let (b, _d, _r, _) = start(7497).await;
     p(format!("{b}/open"), json!({"input": "10.5555/301"})).await;
@@ -612,6 +668,14 @@ async fn runs_a_systematic_review() {
     assert_eq!(dec(&items[0], json!({"stage": "full", "decision": "exclude"})).await.0, 400, "a reason is needed");
     let (_, r) = dec(&items[0], json!({"stage": "full", "decision": "include"})).await;
     assert_eq!(r["views"], json!({"screen": 0, "full": 1, "included": 1, "excluded": 1, "duplicates": 1}), "{r}");
+    assert!(r["second"].is_null());
+    // The colleague's side of this is covered by the unit tests; here, that the file leaves and is recognised.
+    let (name, shared) = text(format!("{u}/share.json?name=Ann")).await;
+    assert!(name.contains("review-decisions.papercow.json") && shared.contains("\"reviewer\":\"Ann\""));
+    let form = reqwest::multipart::Form::new().part("file", reqwest::multipart::Part::bytes(shared.replace(r#""copy":""#, r#""copy":"x"#).into_bytes()).file_name("x.json"));
+    let got: Value = client().post(format!("{b}/reviews/shared")).header("x-papercow", "1").multipart(form).send().await.unwrap().json().await.unwrap();
+    assert_eq!(got["decisions"], true, "{got}");
+    assert_eq!(g(u.clone()).await["second"]["conflicts"], 0);
     let (_, svg) = text(format!("{u}/prisma.svg")).await;
     assert!(svg.starts_with("<svg") && svg.contains("Duplicate records (n = 1)") && svg.contains("My library (n = 1)"), "{svg}");
     assert!(text(format!("{u}/decisions.csv")).await.1.contains("\"'=HYPERLINK(1) and gardens\""), "no formulas in spreadsheets");

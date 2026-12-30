@@ -1,4 +1,5 @@
 import { api, el, fill } from "./ui.js";
+import { restoreButton } from "./backup.js";
 
 export async function openSettings(d, done) {
   let s;
@@ -52,6 +53,9 @@ export async function openSettings(d, done) {
   el("fieldset", {}, el("legend", {}, "Citations and new papers"),
     row("Keep this .bib file up to date", bib, s.bib_problem && el("strong", { class: "nof" }, s.bib_problem + " "), "The full path of a BibTeX file for LaTeX. PaperCow writes your whole library to it after every change. Leave empty to turn this off."),
     el("label", { class: "check" }, auto, "Look for new papers from what I follow, and for published versions of preprints, when PaperCow starts and twice a day")),
+  el("fieldset", {}, el("legend", {}, "Backup"),
+    el("p", { class: "small soft" }, "One file with your papers, PDFs, notes, chats, collections and reviews. API keys are left out. A big library takes a moment to prepare."),
+    el("div", { class: "row" }, el("a", { class: "btn", href: "/api/backup", download: "" }, "Save a backup"), restoreButton("btn", s.restore_pending))),
   el("p", { class: "small soft" }, `Everything is stored in ${s.data_dir} on this computer.`), err,
   el("div", { class: "end" }, el("button", { type: "button", class: "btn", onclick: async () => { try { await api("/cache", null, "DELETE"); err.textContent = "Saved lookups cleared."; } catch (x) { err.textContent = x.message; } } }, "Clear saved lookups"),
     el("button", { type: "button", class: "btn", onclick: () => d.close() }, "Cancel"), el("button", { class: "solid" }, "Save settings"))));

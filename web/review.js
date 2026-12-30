@@ -3,7 +3,7 @@ import { say, openPaper } from "./app.js";
 import { api, el, fill, plural, openKey, safeUrl } from "./ui.js";
 import { citeDialog } from "./cite.js";
 
-const VIEWS = [["screen", "Title and abstract"], ["full", "Full text"], ["included", "Included"], ["excluded", "Excluded"], ["duplicates", "Duplicates"], ["flow", "Flow diagram"]];
+const VIEWS = [["screen", "Title and abstract"], ["full", "Full text"], ["included", "Included"], ["excluded", "Excluded"], ["duplicates", "Duplicates"], ["second", "Second screener"], ["flow", "Flow diagram"]];
 const KINDS = { database: "A database, such as PubMed or Scopus", register: "A study register, such as ClinicalTrials.gov", other: "Another way, such as citation searching or experts" };
 const link = (hash, t) => el("button", { class: "text", onclick: () => { location.hash = hash; } }, t);
 const dlg = () => document.getElementById("dlg");
@@ -25,8 +25,28 @@ export async function reviewsView(box) {
   try { d = await api("/reviews"); } catch (e) { return fill(box, top, el("p", { class: "warn" }, e.message)); }
   fill(box, top, el("p", { class: "soft" }, "Bring in the results of your searches, include or exclude each record with a reason, and get the numbers for a PRISMA flow diagram."),
     el("button", { class: "solid", onclick: () => headingForm("New review", { title: "", question: "" }, async (h) => { const r = await api("/reviews", h); location.hash = "#review=" + r.id; }) }, "New review"),
+    sharedButton("Open a review shared with you", (n) => { location.hash = "#review=" + n.id; }),
     d.reviews.length > 0 && el("ul", { class: "works" }, d.reviews.map((r) => el("li", {}, el("a", { class: "t", href: "#review=" + r.id }, r.title), el("span", { class: "small soft" }, plural(r.records, "record"))))));
 }
+
+/** Open the file a colleague sent. */
+function sharedButton(label, done) {
+  const pick = el("input", { type: "file", accept: ".json", hidden: true, onchange: async () => {
+    if (!pick.files[0]) return;
+    const f = new FormData();
+    f.append("file", pick.files[0]);
+    pick.value = "";
+    try {
+      const n = await api("/reviews/shared", f);
+      say([n.created ? `Added the review with ${plural(n.added, "record")} to screen.` : n.added ? `Added ${plural(n.added, "new record")}.` : "", n.decisions && "Your colleague’s decisions are in.",
+        n.held_back && "The file also has your colleague’s decisions. They are left out so that you decide independently. Import the file again when you have finished.", !n.created && !n.added && !n.decisions && "Nothing in this file is new."].filter(Boolean).join(" "), n.held_back);
+      done(n);
+    } catch (e) { say(e.message, true); }
+  } });
+  return el("p", {}, el("button", { class: "text", onclick: () => pick.click() }, label), pick);
+}
+
+const strength = (k) => k < 0 ? "worse than chance" : k <= 0.2 ? "slight" : k <= 0.4 ? "fair" : k <= 0.6 ? "moderate" : k <= 0.8 ? "substantial" : "almost perfect";
 
 let keys = null; // the screening shortcuts, while a record is shown
 addEventListener("keydown", (e) => {
@@ -47,7 +67,7 @@ export async function reviewView(box, arg) {
   const empty = !r.main.identified && !r.other.identified;
   const view = VIEWS.some((v) => v[0] === want) ? want : "screen";
   const nav = el("nav", { class: "views", "aria-label": "Stages of the review" }), body = el("div", { class: "stage-body" });
-  const drawNav = () => fill(nav, VIEWS.map(([k, t]) => el("a", { href: `#review=${id},${k}`, "aria-current": k === view ? "page" : null }, k in r.views ? `${t} (${r.views[k].toLocaleString()})` : t)));
+  const drawNav = () => fill(nav, VIEWS.map(([k, t]) => el("a", { href: `#review=${id},${k}`, "aria-current": k === view ? "page" : null }, k in r.views ? `${t} (${r.views[k].toLocaleString()})` : k === "second" && r.second?.conflicts ? `${t} (${r.second.conflicts})` : t)));
   const again = () => reviewView(box, arg);
   const decide = async (item, d) => { r = await api(`${base}/items/${item}`, d); if (here()) drawNav(); };
   fill(box, link("#reviews", "All reviews"), el("h1", {}, r.title), r.question && el("p", { class: "question" }, r.question),
@@ -59,7 +79,7 @@ export async function reviewView(box, arg) {
     !empty && nav, body);
   if (empty) return fill(body, el("p", {}, "Start by exporting your search results from each database as RIS, PubMed or BibTeX, then import the files here one database at a time. Repeats between them are spotted for you."));
   drawNav();
-  ({ screen, full, flow }[view] || decided)();
+  ({ screen, full, flow, second }[view] || decided)();
 
   // ---- first stage: one record at a time ----
   async function screen() {
@@ -139,6 +159,48 @@ export async function reviewView(box, arg) {
     }, { included: "Nothing is included yet.", excluded: "Nothing is excluded yet.", duplicates: "No duplicates were found." }[view]);
   }
 
+  // ---- the second screener ----
+  async function second() {
+    keys = null;
+    const s = r.second, name = el("input", { value: "", placeholder: "Your name", "aria-label": "Your name", autocomplete: "name" });
+    try { name.value = localStorage.reviewer || ""; } catch { /* private mode */ }
+    const mine = el("a", { class: "btn", download: "", onclick: (e) => {
+      const n = name.value.trim();
+      if (!n) { e.preventDefault(); say("Type your name first, so your colleague can tell whose decisions these are", true); return name.focus(); }
+      try { localStorage.reviewer = n; } catch { /* private mode */ }
+      mine.href = `/api${base}/share.json?name=${encodeURIComponent(n)}`;
+    }, href: "#" }, "Save my decisions");
+    const left = r.main.to_screen + r.main.to_read + r.other.to_read;
+    const steps = el("details", { open: !s }, el("summary", {}, "Working with a colleague"), el("ol", { class: "steps" },
+      el("li", {}, "Send your colleague the records. They open the file in their PaperCow, under Systematic reviews, and screen on their own.", el("div", { class: "row" }, el("a", { class: "btn", href: `/api${base}/share.json`, download: "" }, "Save the records"))),
+      el("li", {}, "When you have both finished, swap decisions. Either of you can do the comparing.", left > 0 && ` You still have ${plural(left, "record")} to decide.`, el("div", { class: "row" }, name, mine)),
+      el("li", {}, "Import the file you got from your colleague.", sharedButton("Import their file", again))));
+    if (!s) return fill(body, el("p", {}, "Many journals ask for two people to screen independently. Compare your decisions with a colleague’s, see how far you agree, and settle the rest together."), steps);
+    const rate = (t, x) => el("tr", {}, el("th", { scope: "row" }, t), el("td", {}, x.n), el("td", {}, x.n ? `${x.agree} (${Math.round((100 * x.agree) / x.n)}%)` : "–"), el("td", {}, x.only_first), el("td", {}, x.only_second),
+      el("td", {}, x.kappa == null ? "–" : `${x.kappa.toFixed(2)} (${strength(x.kappa)})`));
+    const list = el("ul", { class: "works" });
+    fill(body, el("p", {}, `Compared with ${s.name}, whose decisions came in on ${new Date(s.at * 1000).toLocaleDateString([], { dateStyle: "medium" })}.`),
+      el("div", { class: "tbl" }, el("table", {}, el("thead", {}, el("tr", {}, ["", "Decided by both", "Same decision", "Only you included", `Only ${s.name} included`, "Cohen’s kappa"].map((h) => el("th", { scope: "col" }, h)))), el("tbody", {}, rate("Title and abstract", s.screen), rate("Full text", s.full)))),
+      el("p", { class: "small soft" }, "Counted from your first answers, so settling differences doesn’t change these figures. Kappa is agreement beyond chance, with the usual words of Landis and Koch. It shows “–” when chance alone would explain full agreement. Records either of you marked as a duplicate, or couldn’t get, are left out."),
+      el("h3", {}, s.conflicts ? `To settle (${s.conflicts})` : "Nothing to settle"), list, steps,
+      el("button", { class: "text small", onclick: () => confirm("Remove their decisions?", `The decisions of ${s.name} and the agreement figures will be removed. Your own decisions stay, including those you settled together.`, "Remove", async () => { await api(`${base}/second`, null, "DELETE"); again(); }) }, "Remove their decisions"));
+    if (!s.conflicts) return;
+    let items;
+    try { items = (await api(`${base}/conflicts`)).items; } catch (e) { return say(e.message, true); }
+    const said = { include: "include", exclude: "exclude", missing: "couldn’t get it", duplicate: "a duplicate" };
+    const why = (d, reason) => said[d] + (reason ? ` (${reason})` : "");
+    fill(list, items.map((x) => {
+      const early = x.stage === "screen", li = el("li"), reason = el("input", { value: x.their_why || x.mine_why, placeholder: "Reason for excluding it", "aria-label": "Reason for excluding it" });
+      const go = (decision) => async () => { try { r = await api(`${base}/settle/${x.id}`, { stage: x.stage, decision, reason: decision === "exclude" && !early ? reason.value : "" }); if (here()) again(); } catch (e) { say(e.message, true); } };
+      fill(li, el("strong", {}, x.work.title), el("span", { class: "small soft" }, `${early ? "Title and abstract" : "Full text"}, from ${x.source}`),
+        el("span", {}, "You: ", el("strong", {}, why(x.mine, x.mine_why)), `. ${s.name}: `, el("strong", {}, why(x.theirs, x.their_why)), "."), x.their_note && el("span", { class: "small" }, `${s.name} noted: ${x.their_note}`),
+        x.work.abstract && el("details", {}, el("summary", {}, "Abstract"), el("p", {}, x.work.abstract)),
+        el("div", { class: "row" }, el("button", { class: "btn", onclick: go("include") }, "Include"), el("button", { class: "btn", onclick: go("exclude") }, "Exclude"), !early && reason,
+          !early && el("button", { class: "btn", onclick: go("missing") }, "Couldn’t get it"), early && el("button", { class: "btn", onclick: go("duplicate") }, "Duplicate")));
+      return li;
+    }));
+  }
+
   // ---- the numbers ----
   function flow() {
     keys = null;
@@ -147,6 +209,7 @@ export async function reviewView(box, arg) {
     const rows = [["Records identified", "identified"], ["Duplicates removed", "duplicates"], ["Records screened", "screened"], ["Records excluded", "screened_out"], ["Reports sought", "sought"], ["Reports not retrieved", "missing"], ["Reports assessed", "assessed"], ["Studies included", "included"]];
     const other = r.other.identified > 0;
     fill(body, open > 0 && el("p", { class: "warn" }, `${plural(open, "record")} still ${open === 1 ? "needs" : "need"} a decision, so these numbers aren’t final.`),
+      r.second?.conflicts > 0 && el("p", { class: "warn" }, `You and ${r.second.name} still differ on ${plural(r.second.conflicts, "record")}. `, link(`#review=${id},second`, "Settle them")),
       el("img", { class: "prisma", src: `/api${base}/prisma.svg?t=${Date.now()}`, alt: "PRISMA 2020 flow diagram. The same numbers are in the table below." }),
       el("div", { class: "row" }, el("a", { class: "btn", href: `/api${base}/prisma.svg?save=1`, download: "" }, "Save as SVG")),
       el("p", { class: "small soft" }, "Laid out after the PRISMA 2020 statement. Each record counts as one report and one study, so correct the last box if several reports describe the same study."),
