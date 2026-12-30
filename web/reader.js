@@ -168,6 +168,38 @@ export async function createReader(pdfjs, $, on) {
     for (const p of $("viewer").querySelectorAll(".page")) drawMarks(p, +p.dataset.pageNumber);
   }
 
+  /** A page as a picture for the printer, sharp enough for small print. Sizes are in points. */
+  async function sheet(n, withMarks) {
+    const d = doc, page = await d.getPage(n), { width, height } = page.getViewport({ scale: 1 });
+    // 200 dots an inch, and fewer for a poster, which would not fit in memory.
+    const viewport = page.getViewport({ scale: Math.min(200 / 72, Math.sqrt(16e6 / (width * height))) });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    await page.render({ canvas, viewport, intent: "print", background: "#fff" }).promise;
+    if (withMarks && marks.some((m) => m.page === n && m.quote)) {
+      // Lay the words out off the screen, to find where the highlights go.
+      const layer = el("div", { class: "textLayer" }), holder = el("div", { style: `position:fixed;left:-30000px;top:0;width:${width}px;height:${height}px;--scale-factor:1;--user-unit:1;--total-scale-factor:1` }, layer);
+      document.body.append(holder);
+      try {
+        await new pdfjs.TextLayer({ textContentSource: page.streamTextContent({ includeMarkedContent: true, disableNormalization: true }), container: layer, viewport: page.getViewport({ scale: 1 }) }).render();
+        drawMarks(holder, n);
+        const g = canvas.getContext("2d");
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.globalCompositeOperation = "multiply";
+        for (const i of holder.querySelectorAll(HL + " i")) {
+          const [x, y, w, h] = ["left", "top", "width", "height"].map((k) => parseFloat(i.style[k]) / 100);
+          g.fillStyle = getComputedStyle(i).backgroundColor;
+          g.fillRect(x * canvas.width, y * canvas.height, w * canvas.width, h * canvas.height);
+        }
+      } finally { holder.remove(); }
+    }
+    const blob = await new Promise((r) => canvas.toBlob(r));
+    canvas.width = canvas.height = 0; // gives the memory back right away
+    if (!blob) throw new Error("page " + n + " is too large");
+    return { blob, width, height };
+  }
+
   /** What is selected in the PDF: one piece per page, as {page, quote, nth}. */
   function selected() {
     const s = getSelection();
@@ -328,6 +360,6 @@ export async function createReader(pdfjs, $, on) {
   let sizing;
   new ResizeObserver(() => { clearTimeout(sizing); sizing = setTimeout(() => { if (doc && viewer.pagesCount && viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width"; }, 120); }).observe(box);
 
-  return { open, close, jump, setMarks, picture, pageNow: () => (doc ? viewer.currentPageNumber : 1),
+  return { open, close, jump, setMarks, picture, sheet, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
     items: async (n) => { if (!doc) throw new Error("no PDF"); return (await (await doc.getPage(n)).getTextContent()).items; } };
 }

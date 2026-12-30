@@ -255,6 +255,7 @@ fn router(app: App) -> Router {
         .route("/api/reviews/{id}/meta/{meta}/{file}", get(meta_file))
         .route("/api/open", post(open_paper))
         .route("/api/upload", post(upload))
+        .route("/api/papers", delete(remove_many))
         .route("/api/papers/{id}", get(paper).delete(remove))
         .route("/api/papers/{id}/pdf", get(pdf_file).post(add_pdf))
         .route("/api/papers/{id}/fetch-pdf", post(fetch_pdf))
@@ -498,8 +499,17 @@ async fn upload(State(a): State<App>, m: Multipart) -> Out {
 async fn paper(State(a): State<App>, Path(id): Path<i64>) -> Out { one(&a, id, vec![]) }
 
 async fn remove(State(a): State<App>, Path(id): Path<i64>) -> Out {
-    db::delete(&mut a.db(), id)?;
-    let _ = std::fs::remove_file(a.pdf_path(id));
+    remove_papers(&a, &[id])
+}
+#[derive(serde::Deserialize)]
+struct Ids { ids: Vec<i64> }
+async fn remove_many(State(a): State<App>, Json(x): Json<Ids>) -> Out {
+    if x.ids.is_empty() { return Err(anyhow!("Choose at least one paper").into()) }
+    remove_papers(&a, &x.ids)
+}
+fn remove_papers(a: &App, ids: &[i64]) -> Out {
+    db::delete(&mut a.db(), ids)?;
+    for id in ids { let _ = std::fs::remove_file(a.pdf_path(*id)); }
     Ok(Json(json!({})))
 }
 
@@ -1054,7 +1064,9 @@ async fn zotero_collections(State(a): State<App>, Query(q): Q) -> Out {
 }
 
 /// Bring in the linked collection's papers, reporting each one as it goes.
-async fn zotero_sync(State(a): State<App>) -> Out<Response> {
+/// `?again=1` also brings back papers that were removed here.
+async fn zotero_sync(State(a): State<App>, Query(q): Query<HashMap<String, String>>) -> Out<Response> {
+    let again = q.get("again").is_some_and(|v| v == "1");
     let st = a.settings();
     let (group, coll) = (st.zotero_group, st.zotero_collection);
     let items = sources::zotero::items(&a, &group, &coll).await?;
@@ -1063,14 +1075,22 @@ async fn zotero_sync(State(a): State<App>) -> Out<Response> {
     tokio::spawn(async move {
         let ev = |k: &str, v: Value| Ok(Event::default().event(k).data(v.to_string()));
         let before = db::all(&a.db()).map(|p| p.len()).unwrap_or(0);
-        let (total, mut missing, mut problem) = (items.len(), vec![], None);
+        let (total, mut tagged, mut missing, mut problem) = (items.len(), 0, vec![], None);
         for (i, it) in items.iter().enumerate() {
             // Keeps going if the page is closed; the next visit shows the result.
             let _ = tx.send(ev("item", json!({"n": i + 1, "total": total, "title": it.title}))).await;
             let seen = sources::zotero::seen_key(&group, &it.key);
-            if db::zotero_seen(&a.db(), &seen).unwrap_or(false) { continue }
+            let skip = { let c = a.db(); if again { db::zotero_here(&c, &seen).map(|p| p.is_some()) } else { db::zotero_seen(&c, &seen) } };
+            if skip.unwrap_or(false) {
+                // Tags given in Zotero since the last sync.
+                if shelf::tags_from_zotero(&mut a.db(), &seen, &it.tags).unwrap_or(false) { tagged += 1 }
+                continue
+            }
             match papers::from_zotero(&a, &group, it).await {
-                Ok(papers::Brought::Paper(id)) => { let _ = db::zotero_mark(&a.db(), &seen, id); }
+                Ok(papers::Brought::Paper(id)) => {
+                    let mut c = a.db();
+                    let _ = db::zotero_mark(&c, &seen, id).and_then(|_| shelf::tags_from_zotero(&mut c, &seen, &it.tags));
+                }
                 Ok(papers::Brought::Missing(why)) => missing.push(json!({"title": it.title, "why": why})),
                 Err(e) => { problem = Some(e.to_string()); break }
             }
@@ -1078,7 +1098,7 @@ async fn zotero_sync(State(a): State<App>) -> Out<Response> {
         let added = db::all(&a.db()).map(|p| p.len()).unwrap_or(0).saturating_sub(before);
         a.syncing.store(false, Ordering::SeqCst);
         cite::sync(&a);
-        let _ = tx.send(ev("done", json!({"total": total, "added": added, "missing": missing, "problem": problem}))).await;
+        let _ = tx.send(ev("done", json!({"total": total, "added": added, "tagged": tagged, "missing": missing, "problem": problem}))).await;
     });
     let stream = futures_util::stream::unfold(out, |mut r| async move { r.recv().await.map(|x| (x, r)) });
     Ok(Sse::new(stream).into_response())

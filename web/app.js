@@ -9,12 +9,13 @@ import { notesView, loadNotes, offerHighlight, openMark } from "./notes.js";
 import { citeDialog } from "./cite.js";
 import { followButton, followingView, updatesBar } from "./follow.js";
 import { reviewsView, reviewView } from "./review.js";
-import { view, scope, filterBar, organize, chips, NONE } from "./organize.js";
+import { view, scope, filterBar, organize, moveDialog, chips, NONE } from "./organize.js";
 import { restoreButton } from "./backup.js";
 import { figuresView } from "./figures.js";
 import { termsView } from "./terms.js";
 import { explainView } from "./explain.js";
 import { noText, scanBar } from "./ocr.js";
+import { printDialog } from "./print.js";
 
 const $ = (id) => document.getElementById(id);
 export const S = { id: 0, paper: null, watch: null, preprint: false, notes: [], tab: "overview", data: {} };
@@ -155,15 +156,26 @@ async function library() {
   const more = part && "&" + part;
   const q = el("input", { type: "search", placeholder: part ? "Search the text and notes of these papers" : "Search the text of all your papers, and your notes", "aria-label": "Search your papers" });
   const bar = el("div", { class: "selbar", role: "region", "aria-label": "Chosen papers" });
+  const all = el("input", { type: "checkbox", onchange: () => tickAll(all.checked) });
+  const tickAll = (on) => {
+    sel.clear();
+    if (on) shown.forEach((p) => sel.add(p.id));
+    box.querySelectorAll(".shelf input").forEach((c) => { c.checked = on; });
+    drawBar();
+  };
   const drawBar = () => {
     const n = sel.size, ids = [...sel].join(",");
+    all.checked = n > 0 && n === shown.length;
+    all.indeterminate = n > 0 && n < shown.length;
     bar.hidden = !n;
     fill(bar, el("span", {}, `${plural(n, "paper")} chosen`),
       el("button", { class: "solid", disabled: n < 2 || n > 8, title: n < 2 ? "Choose at least two" : null, onclick: () => { location.hash = "#compare=" + ids; } }, "Compare"),
       el("button", { class: "btn", disabled: n > 8, onclick: () => { location.hash = "#ask=" + ids; } }, n === 1 ? "Ask this paper" : "Ask these papers"),
-      el("button", { class: "text", onclick: () => { sel.clear(); box.querySelectorAll(".shelf input").forEach((c) => { c.checked = false; }); drawBar(); } }, "Clear"),
+      el("button", { class: "text", onclick: () => tickAll(false) }, "Clear selection"),
+      el("button", { class: "btn", onclick: () => moveDialog([...sel], () => { sel.clear(); library(); }) }, "Move to collection"),
       el("button", { class: "btn", onclick: () => organize([...sel], () => { sel.clear(); library(); }) }, "Organize"),
       el("button", { class: "btn", onclick: () => citeDialog(n === 1 ? "Cite this paper" : `Cite ${n} papers`, "ids=" + ids) }, "Cite"),
+      el("button", { class: "btn", onclick: () => confirmRemove(papers.filter((p) => sel.has(p.id))) }, "Remove"),
       n > 8 && el("span", { class: "small soft" }, "Compare and Ask take at most 8."));
   };
   fill(box, el("h1", {}, "Your library"), el("p", { class: "sub soft" }, `${plural(papers.length, "paper")}, newest first`), zoteroBar(), updatesBar(),
@@ -172,15 +184,17 @@ async function library() {
       el("button", { class: "btn", onclick: () => { location.hash = "#map" + (part && "=" + part); } }, part ? "Map of these papers" : "Map of your library")),
     el("div", { class: "row links" }, el("a", { href: "#following" }, "Following"), el("a", { href: "#reviews" }, "Systematic reviews"),
       el("button", { class: "text", onclick: () => part ? citeDialog("Cite these papers", part) : citeDialog("Cite your whole library", "") }, "Export citations"), el("a", { href: "/api/notes.md", download: "", onclick: saveNotes }, "Export notes")),
-    el("p", { class: "small soft" }, "Tick papers to compare them side by side, ask them a question together, or sort them into collections."),
+    el("p", { class: "small soft" }, "Tick papers to compare them side by side, ask them a question together, sort them into collections, or remove them."),
     filters, bar,
-    !shown.length && el("p", { class: "none" }, view.collection && !view.tag && !view.status ? "This collection is empty. Under All, tick papers and choose Organize to add them." : "No papers match."),
+    !shown.length && el("p", { class: "none" }, view.collection && !view.tag && !view.status ? "This collection is empty. Under All, tick papers and choose Move to collection or Organize to add them." : "No papers match."),
+    shown.length > 0 && el("div", { class: "row all" }, el("label", { class: "check" }, all, part ? `Select these ${plural(shown.length, "paper")}` : `Select all ${plural(shown.length, "paper")}`),
+      !part && el("button", { class: "text small", onclick: () => confirmRemove(papers, true) }, "Clear library")),
     el("ul", { class: "shelf" }, shown.map((p) => el("li", {},
       el("input", { type: "checkbox", checked: sel.has(p.id), "aria-label": "Choose " + (p.work.title || "this paper"), onchange: (e) => { e.target.checked ? sel.add(p.id) : sel.delete(p.id); drawBar(); } }),
       el("span", { class: "yr" }, p.work.year || "n.d."),
       el("div", {}, el("a", { class: "t", href: "#paper=" + p.id }, p.work.title || "Untitled"),
         el("div", { class: "small soft" }, [names(p.work.authors), p.work.venue, !p.has_pdf && "no PDF yet", !p.matched && "not matched to a record"].filter(Boolean).join(", ")), chips(of(p), !view.collection)),
-      el("button", { class: "btn", "aria-label": "Remove " + p.work.title, onclick: () => confirmRemove(p) }, "Remove")))));
+      el("button", { class: "btn", "aria-label": "Remove " + p.work.title, onclick: () => confirmRemove([p]) }, "Remove")))));
   drawBar();
 }
 const names = (a) => a.length > 3 ? `${a[0].name} and ${a.length - 1} others` : a.map((x) => x.name).join(", ");
@@ -204,7 +218,7 @@ function zoteroBar() {
     if (!z.mode) return fill(bar, el("button", { class: "text", onclick: () => $("settings").click() }, "Connect Zotero"), " to bring in the papers of one of your collections.");
     if (!z.collection) return fill(bar, pick);
     fill(bar, "Linked to the Zotero collection ", el("strong", {}, z.collection_name), z.group_name && [" in ", el("strong", {}, z.group_name)], ". ",
-      el("button", { class: "text", onclick: zoteroSync }, "Sync now"), " · ", pick);
+      el("button", { class: "text", onclick: () => zoteroSync() }, "Sync now"), " · ", el("button", { class: "text", onclick: () => confirmAgain(z.collection_name) }, "Import everything again"), " · ", pick);
   }).catch(() => {});
   return bar;
 }
@@ -245,7 +259,7 @@ async function pickCollection() {
   }
   lib.onchange = show;
   fill(d, el("h2", {}, "Which Zotero collection?"),
-    el("p", { class: "small soft" }, "Its papers come into your library now, and new ones each time you press Sync now. Nothing is changed in Zotero."),
+    el("p", { class: "small soft" }, "Its papers and the tags you gave them come into your library now, and new ones each time you press Sync now. Nothing is changed in Zotero."),
     el("label", { class: "f" }, "Library", lib, groups === null && el("span", { class: "small soft" }, "Your groups could not be listed. You can still type a group’s ID.")),
     gidRow, note, list,
     el("div", { class: "end" }, el("button", { class: "btn", onclick: () => d.close() }, "Cancel")));
@@ -253,38 +267,56 @@ async function pickCollection() {
   show();
 }
 
+function confirmAgain(name) {
+  const d = $("dlg");
+  fill(d, el("h2", {}, "Import everything again?"),
+    el("p", {}, `Every paper in the Zotero collection “${name}” that is not in your library comes in, including papers you removed. Papers you still have are left as they are.`),
+    el("p", { class: "small soft" }, "Tags from Zotero come back too. Notes, chats, collections and reading status deleted with a paper don’t. Nothing is changed in Zotero."),
+    el("div", { class: "end" }, el("button", { class: "btn", onclick: () => d.close() }, "Cancel"), el("button", { class: "solid", onclick: () => { d.close(); zoteroSync(true); } }, "Import again")));
+  d.showModal();
+}
+
 let syncing = false;
-async function zoteroSync() {
+/** `again` also brings back papers that were removed here. */
+async function zoteroSync(again = false) {
   if (syncing) return;
   syncing = true;
   say("Reading the Zotero collection…");
   let done = null;
   try {
-    const r = await fetch("/api/zotero/sync", { method: "POST", headers: { "x-papercow": "1" } });
+    const r = await fetch("/api/zotero/sync" + (again ? "?again=1" : ""), { method: "POST", headers: { "x-papercow": "1" } });
     if (!r.headers.get("content-type")?.startsWith("text/event-stream")) throw new Error((await r.json().catch(() => ({}))).error || `Something went wrong (${r.status})`);
     for await (const [k, v] of events(r.body)) {
       if (k === "item") say(`Bringing in ${v.n} of ${v.total} from Zotero: ${v.title}`);
       if (k === "done") done = v;
     }
-    if (!done) throw new Error("The connection dropped during the sync. Press Sync now to carry on.");
+    if (!done) throw new Error("The connection dropped during the sync. Press " + (again ? "Import everything again" : "Sync now") + " to carry on.");
   } catch (e) { syncing = false; return say(e.message, true); }
   syncing = false;
   if (!S.id) await library();
   const out = [done.added ? `Added ${plural(done.added, "paper")} from Zotero.` : "No new papers from Zotero."];
+  if (done.tagged) out.push(`Added new tags to ${plural(done.tagged, "paper")} you already had.`);
   const miss = done.missing;
   if (miss.length) out.push(`${plural(miss.length, "item")} could not be found: ${miss.slice(0, 3).map((m) => `“${m.title}” (${m.why})`).join("; ")}${miss.length > 3 ? `; and ${miss.length - 3} more` : ""}. Open them by DOI or upload their PDFs.`);
   if (done.problem) out.push(`Stopped early: ${done.problem}`);
   miss.length || done.problem ? say(out.join(" "), true) : flash(out.join(" "));
 }
 
-function confirmRemove(p) {
-  const d = $("dlg");
-  fill(d, el("h2", {}, "Remove this paper?"),
-    el("p", {}, `“${p.work.title}”, its saved PDF, notes and chat will be deleted from this computer.`),
+/** `whole` when it is the entire library. */
+function confirmRemove(list, whole = false) {
+  const d = $("dlg"), n = list.length, ids = list.map((p) => p.id), go = el("button", { class: "solid" }, n === 1 ? "Remove" : `Remove ${plural(n, "paper")}`);
+  const zotero = el("p", { class: "small soft" });
+  fill(d, el("h2", {}, whole ? "Clear your library?" : n === 1 ? "Remove this paper?" : `Remove ${plural(n, "paper")}?`),
+    el("p", {}, n === 1 ? `“${list[0].work.title}”, its saved PDF, notes and chat will be deleted from this computer.`
+      : `${whole ? `All ${plural(n, "paper")}` : `These ${plural(n, "paper")}`}, with their saved PDFs, notes and chats, will be deleted from this computer. This can’t be undone.`),
+    n > 1 && !whole && el("ul", { class: "picks small" }, list.map((p) => el("li", {}, p.work.title || "Untitled"))),
+    n > 1 && el("p", { class: "small soft" }, "Your collections and systematic reviews stay. To be able to go back, save a backup in Settings first."), zotero,
     el("form", { method: "dialog", onsubmit: async (e) => {
       e.preventDefault();
-      try { await api("/papers/" + p.id, null, "DELETE"); d.close(); library(); } catch (x) { d.close(); say(x.message, true); }
-    } }, el("div", { class: "end" }, el("button", { type: "button", class: "btn", onclick: () => d.close() }, "Keep it"), el("button", { class: "solid" }, "Remove"))));
+      go.disabled = true;
+      try { await api("/papers", { ids }, "DELETE"); ids.forEach((id) => sel.delete(id)); d.close(); library(); flash(`Removed ${plural(n, "paper")}`); } catch (x) { d.close(); say(x.message, true); }
+    } }, el("div", { class: "end" }, el("button", { type: "button", class: "btn", onclick: () => d.close() }, n === 1 ? "Keep it" : "Keep them"), go)));
+  api("/settings").then((s) => { if (s.zotero.collection) fill(zotero, "Papers that came from Zotero are not brought back by Sync now. Import everything again, in your library, brings them back."); }).catch(() => {});
   d.showModal();
 }
 
@@ -910,6 +942,13 @@ $("upLabel").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.pr
 $("settings").onclick = () => openSettings($("dlg"), () => { flash("Settings saved"); if (S.id) { S.data = {}; go(S.tab.startsWith("author") ? "people" : S.tab); } else library(); });
 addEventListener("popstate", route);
 addEventListener("keydown", (e) => { if (e.key === "Escape") hidePop(); });
+$("print").onclick = () => printDialog(reader);
+// The browser would print the window; what is wanted is the paper.
+addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "p" || $("desk").hidden || !reader.count()) return;
+  e.preventDefault();
+  printDialog(reader);
+});
 addEventListener("pointerdown", (e) => { if (!$("pop").contains(e.target)) hidePop(); });
 let depth = 0;
 const hasFile = (e) => e.dataTransfer?.types.includes("Files");

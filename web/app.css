@@ -105,6 +105,8 @@ blockquote{margin:0;padding:.1rem 0 .1rem .8rem;border-left:3px solid var(--line
 details>summary{cursor:pointer;font-weight:600;padding:.45rem 0}
 code{font-family:ui-monospace,Consolas,monospace;font-size:.9rem}
 .shelf input[type=checkbox]{width:1.05rem;height:1.05rem;margin:0;accent-color:var(--solid)}
+.all{justify-content:space-between}
+.all input{width:1.05rem;height:1.05rem;margin:0;align-self:center;accent-color:var(--solid)}
 #library .tools{margin-top:1.2rem;justify-content:space-between}
 #library .find{flex:1;min-width:16rem}
 #library .find input{flex:1}
@@ -263,4 +265,14 @@ table.meta .acts .text{margin-inline:.25rem}
  #desk.reading #panel,#desk:not(.reading) #reader{display:none}
  #find{width:8rem}
  .shelf li{grid-template-columns:1.4rem 3rem 1fr}
+}
+
+#printed{display:none}
+@media print{
+ html:has(body.printing),body.printing{display:block;height:auto;background:#fff}
+ body.printing>*{display:none!important}
+ body.printing>#printed{display:block!important}
+ #printed>div{overflow:hidden;break-inside:avoid;break-after:page}
+ #printed>div:last-child{break-after:auto}
+ #printed img{display:block;width:100%}
 }

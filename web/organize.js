@@ -96,6 +96,45 @@ export async function organize(ids, done) {
   d.showModal();
 }
 
+/** Put papers in one collection and, unless unticked, take them out of where they were. */
+export async function moveDialog(ids, done) {
+  let lib;
+  try { lib = await api("/library"); } catch (e) { return say(e.message, true); }
+  const d = dlg(), n = ids.length, here = lib.collections.find((c) => String(c.id) === view.collection);
+  // Seen inside a collection, papers move out of that one. Otherwise, out of all they are in.
+  const from = here ? [here] : lib.collections.filter((c) => ids.some((id) => (lib.labels[id] || NONE).collections.includes(c.id)));
+  const to = el("select", {}, lib.collections.filter((c) => c !== here).map((c) => el("option", { value: c.id }, c.name)), el("option", { value: "" }, "New collection…"));
+  const fresh = el("input", { maxlength: 100 }), name = el("label", { class: "f" }, "Name of the new collection", fresh);
+  const out = el("input", { type: "checkbox", checked: true }), words = el("span"), outRow = el("label", { class: "check" }, out, words);
+  const leaving = () => from.filter((c) => String(c.id) !== to.value);
+  const err = el("p", { class: "nof", role: "alert" }), go = el("button", { class: "solid" }, "Move");
+  const draw = () => {
+    name.hidden = to.value !== "";
+    fresh.required = !name.hidden;
+    outRow.hidden = !leaving().length;
+    fill(words, `Take ${n === 1 ? "it" : "them"} out of ${leaving().map((c) => `“${c.name}”`).join(", ")}`);
+  };
+  to.onchange = draw;
+  fill(d, el("h2", {}, `Move ${plural(n, "paper")} to a collection`), el("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    try {
+      if (!to.value) {
+        const made = (await api("/collections", { name: fresh.value })).id;
+        // Chosen from now on, so that trying again doesn't make it twice.
+        to.prepend(el("option", { value: made }, fresh.value));
+        to.value = String(made);
+        draw();
+      }
+      const r = await api("/labels", { ids, add: [+to.value], remove: out.checked ? leaving().map((c) => c.id) : [] });
+      d.close();
+      done(r);
+    } catch (x) { err.textContent = x.message; go.disabled = false; }
+  } }, el("label", { class: "f" }, "Collection", to), name, outRow, err, el("div", { class: "end" }, cancel(), go)));
+  draw();
+  d.showModal();
+}
+
 /** Status, collections and tags as small labels. */
 export const chips = (l, collections) => l && (l.status !== "unread" || l.tags.length > 0 || l.collections.length > 0) && el("span", { class: "tags" },
   l.status !== "unread" && el("span", { class: "tag " + (l.status === "done" ? "supports" : "") }, STATUS[l.status]),

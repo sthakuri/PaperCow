@@ -58,9 +58,13 @@ In Settings, under Zotero, connect one of two ways:
 
 Then, in your library, choose **Link a Zotero collection**. Pick the library first: My Library, or one of your group libraries. If your groups can't be listed, choose "Another group, by its ID" and type the number from the group's address on zotero.org (zotero.org/groups/1234567). With the web library, the API key must be allowed to read that group. Pick the collection next. Its papers come in right away; press **Sync now** to bring in ones added since. Each item is looked up by its DOI, then arXiv ID, then link, then title. The PDF saved in Zotero is used when there is one, otherwise a free copy. A PDF on its own in the collection is read and matched like an upload.
 
-PaperCow only reads from Zotero; it never changes your Zotero library. Items it cannot find are listed after the sync and tried again next time. A paper you remove from PaperCow is not brought back by a later sync.
+Tags you gave a paper in Zotero come with it. **Sync now** also adds tags you have since given in Zotero to papers you already have. Tags Zotero added by itself from web pages are left out. A tag you take off in PaperCow stays off, and taking one off in Zotero doesn't remove it here.
+
+PaperCow only reads from Zotero; it never changes your Zotero library. Items it cannot find are listed after the sync and tried again next time. A paper you remove from PaperCow is not brought back by **Sync now**. **Import everything again** brings back all the papers of the linked collection that are missing from your library, including those you removed, for example after clearing it. Their old notes and chats don't come back.
 
 ## Reading a paper
+
+**Print.** Choose **Print** above the PDF, or press Ctrl+P. Print all pages, the one you are on, or some of them, with or without your highlights. Pages are sent to the printer as pictures, so text in a PDF saved this way can't be selected; for that, use the original file.
 
 **Explain or translate a passage.** Select text in the PDF and choose **Explain** or **Translate**. The answer uses the rest of the paper as context, and you can save it as a note. This needs an AI model; without one, you get the abbreviations in the passage and related passages from the paper.
 
@@ -72,9 +76,10 @@ PaperCow only reads from Zotero; it never changes your Zotero library. Items it 
 
 On the library page:
 
-- **Collections, tags and reading status** sort your papers. Tick some and choose **Organize**, or use Organize on a paper's Overview. A paper can be in several collections. When you narrow the library to a collection, tag or status, search, the map and exported citations cover only those papers.
+- **Collections, tags and reading status** sort your papers. Tick some and choose **Organize**, or use Organize on a paper's Overview. A paper can be in several collections. **Move to collection** puts the ticked papers in one collection, new or existing, and takes them out of the ones they were in unless you untick that. When you narrow the library to a collection, tag or status, search, the map and exported citations cover only those papers.
 - **Search** finds words or a "quoted phrase" in the full text of every paper with a PDF, in the titles, authors and abstracts of all of them, and in your own highlights and notes. Each match links to its page.
-- **Tick papers** to work with several at once (up to eight):
+- **Remove papers.** Tick some, or **Select all**, and choose **Remove**. **Clear library** removes every paper. Their PDFs, notes and chats go too, so save a backup first if you may want them back.
+- **Tick papers** to work with several at once (Compare and Ask take up to eight):
   - **Compare** puts their method side by side: research questions, data, test setup, validation, results, limitations, plus the statistics check and code links. "Read with AI" fills in the papers that were only read by rules. "Copy as Markdown" gives the table for your notes.
   - **Ask these papers** asks them one question together. Answers cite paper and page, like [P2, p. 5], and quotes are checked against the PDFs. Without an AI model you get the best-matching passages. Nothing is saved.
 - **Cite** (for ticked papers) and **Export citations** (for all of them) give BibTeX, RIS, APA, MLA, IEEE or Vancouver, to copy or save.
@@ -203,7 +208,7 @@ web/              the interface (no build step, packed into the program)
 web/across.js     the library pages: search, compare, ask, map
 web/ocr.js        text recognition, run in the window with Tesseract
 web/tables.js     rows and columns of a table, from word positions
-web/figures.js, terms.js, explain.js, notes.js, cite.js, follow.js, review.js, meta.js, organize.js, backup.js  one per feature
+web/figures.js, terms.js, explain.js, notes.js, cite.js, follow.js, review.js, meta.js, organize.js, backup.js, print.js  one per feature
 assets/           the Windows program icon
 docs/             the website, papercow.org
 tests/e2e.rs      full run against stand-in services

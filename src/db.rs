@@ -72,7 +72,7 @@ pub fn open(dir: &Path) -> Result<Connection> {
          CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(text, paper_id UNINDEXED, page UNINDEXED, tokenize='porter unicode61');",
     )?;
     // Columns that came later. Shared reviews need names for themselves and their records that hold on any computer.
-    for (table, column) in [("reviews", "uid TEXT"), ("reviews", "copy TEXT"), ("reviews", "second_copy TEXT NOT NULL DEFAULT ''"), ("reviews", "second_name TEXT NOT NULL DEFAULT ''"), ("reviews", "second_at INTEGER"), ("review_items", "uid TEXT")] {
+    for (table, column) in [("reviews", "uid TEXT"), ("reviews", "copy TEXT"), ("reviews", "second_copy TEXT NOT NULL DEFAULT ''"), ("reviews", "second_name TEXT NOT NULL DEFAULT ''"), ("reviews", "second_at INTEGER"), ("review_items", "uid TEXT"), ("zotero_items", "tags TEXT NOT NULL DEFAULT '[]'")] {
         let name = column.split(' ').next().unwrap_or("");
         let has: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)", [table, name], |r| r.get(0))?;
         if !has { c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))? }
@@ -207,10 +207,14 @@ fn chunk(page: &str, size: usize) -> Vec<String> {
     out
 }
 
-pub fn delete(c: &mut Connection, id: i64) -> Result<()> {
+/// Remove papers with everything that belongs to them: all of them, or none when it fails.
+pub fn delete(c: &mut Connection, ids: &[i64]) -> Result<()> {
+    let list = serde_json::to_string(ids)?;
     let t = c.transaction()?;
-    t.execute("DELETE FROM chunks WHERE paper_id=?1", [id])?;
-    t.execute("DELETE FROM papers WHERE id=?1", [id])?;
+    t.execute("DELETE FROM chunks WHERE paper_id IN (SELECT value FROM json_each(?1))", [&list])?;
+    t.execute("DELETE FROM papers WHERE id IN (SELECT value FROM json_each(?1))", [&list])?;
+    // Still remembered as brought in, but no longer tied to a number that may be used again.
+    t.execute("UPDATE zotero_items SET paper_id=0 WHERE paper_id IN (SELECT value FROM json_each(?1))", [&list])?;
     t.commit()?;
     Ok(())
 }
@@ -266,6 +270,12 @@ pub fn find_notes(c: &Connection, fts: &str, only: Option<&[i64]>, limit: usize)
 /// Zotero items already brought in. A paper removed here is not brought back by the next sync.
 pub fn zotero_seen(c: &Connection, key: &str) -> Result<bool> {
     Ok(c.query_row("SELECT 1 FROM zotero_items WHERE key=?1", [key], |_| Ok(())).optional()?.is_some())
+}
+
+/// The paper an item was brought in as, if it is still here. The number of a
+/// removed paper can be given to a new one, which is then younger than the mark.
+pub fn zotero_here(c: &Connection, key: &str) -> Result<Option<i64>> {
+    Ok(c.query_row("SELECT p.id FROM zotero_items z JOIN papers p ON p.id=z.paper_id WHERE z.key=?1 AND p.added_at<=z.at", [key], |r| r.get(0)).optional()?)
 }
 
 pub fn zotero_mark(c: &Connection, key: &str, paper_id: i64) -> Result<()> {

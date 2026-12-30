@@ -138,7 +138,7 @@ fn zotero(base: String) -> Router {
         }))
         .route("/users/123/collections/COLL0001/items/top", get(move |h: HeaderMap| async move {
             if !ok(&h) { return StatusCode::FORBIDDEN.into_response() }
-            Json(json!([item("ITEM0001", json!({"itemType": "conferencePaper", "title": TITLE, "DOI": "10.1145/1542476.1542528"})),
+            Json(json!([item("ITEM0001", json!({"itemType": "conferencePaper", "title": TITLE, "DOI": "10.1145/1542476.1542528", "tags": [{"tag": "Compilers"}, {"tag": "Automatic", "type": 1}]})),
                         item("ATT00002", json!({"itemType": "attachment", "title": "notes.pdf", "contentType": "application/pdf", "linkMode": "imported_file"})),
                         item("NOTE0003", json!({"itemType": "note", "note": "hi"})),
                         item("ITEM0004", json!({"itemType": "book", "title": "Unfindable book", "extra": "DOI: 10.9999/nothing"}))])).into_response()
@@ -538,9 +538,31 @@ async fn brings_in_a_zotero_collection() {
     assert_eq!(main["has_pdf"], true, "the PDF comes through Zotero's redirect");
     assert!(papers.iter().any(|p| p["matched"] == false && p["has_pdf"] == true), "a lone PDF in Zotero is added and read");
 
+    let tags = |l: &Value, id: &Value| l["labels"][id.to_string()]["tags"].clone();
+    assert_eq!(tags(&lib, &main["id"]), json!(["Compilers"]), "the user's own tags come along");
+    p(format!("{b}/labels"), json!({"ids": [main["id"]], "untag": ["Compilers"]})).await;
+
     let d = done(&sync().await);
+    assert!(tags(&g(format!("{b}/library")).await, &main["id"]).as_array().is_none_or(|t| t.is_empty()), "a tag taken off here stays off");
     assert_eq!(d["added"], 0, "a second sync brings in nothing twice");
     assert_eq!(g(format!("{b}/library")).await["papers"].as_array().unwrap().len(), 2);
+
+    // Removed papers stay away from a plain sync, and come back when everything is asked for again.
+    let ids = |l: &Value| l["papers"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect::<Vec<_>>();
+    let wipe = |ids: Vec<Value>| client().delete(format!("{b}/papers")).header("x-papercow", "1").json(&json!({"ids": ids})).send();
+    let again = || async { client().post(format!("{b}/zotero/sync?again=1")).header("x-papercow", "1").send().await.unwrap().text().await.unwrap() };
+    assert_eq!(done(&again().await)["added"], 0, "papers still here are not brought in twice");
+    del(format!("{b}/papers/{}", main["id"])).await;
+    assert_eq!(done(&sync().await)["added"], 0);
+    assert_eq!(done(&again().await)["added"], 1, "only the missing one");
+    wipe(ids(&g(format!("{b}/library")).await)).await.unwrap().error_for_status().unwrap();
+    // This one gets the number of a removed paper.
+    let other = p(format!("{b}/open"), json!({"input": "10.5555/400"})).await.1["paper"]["id"].clone();
+    assert_eq!(done(&again().await)["added"], 2, "all of them after clearing the library");
+    let l = g(format!("{b}/library")).await;
+    let back = l["papers"].as_array().unwrap().iter().find(|p| p["work"]["title"] == TITLE).unwrap();
+    assert_eq!(tags(&l, &back["id"]), json!(["Compilers"]), "with their tags");
+    del(format!("{b}/papers/{other}")).await;
 
     // A group library.
     assert_eq!(g(format!("{b}/zotero/groups")).await["groups"][0], json!({"id": "555", "name": "Compiler Lab"}));
@@ -709,6 +731,16 @@ async fn sorts_the_library_and_moves_it_by_backup() {
     assert_eq!(g(format!("{b}/search?q=zebra")).await["items"][0]["notes"].as_array().unwrap().len(), 1);
     assert!(client().get(format!("{b}/papers/{a}/pdf")).send().await.unwrap().status().is_success());
     assert_eq!(g(format!("{b}/settings")).await["restore_pending"], false);
+
+    // Remove several at once. The collection stays, and so does everything when nothing is chosen.
+    let wipe = |ids: Value| client().delete(format!("{b}/papers")).header("x-papercow", "1").json(&json!({"ids": ids})).send();
+    assert_eq!(wipe(json!([])).await.unwrap().status(), 400);
+    assert_eq!(g(format!("{b}/library")).await["papers"].as_array().unwrap().len(), 2);
+    assert_eq!(wipe(json!([a, z])).await.unwrap().status(), 200);
+    let l = g(format!("{b}/library")).await;
+    assert_eq!((l["papers"].as_array().unwrap().len(), l["collections"][0]["count"].as_i64()), (0, Some(0)), "{l}");
+    assert!(g(format!("{b}/search?q=SunSpider")).await["items"].as_array().unwrap().is_empty());
+    assert!(!d.path().join("pdf").join(format!("{a}.pdf")).exists());
 }
 
 #[tokio::test]

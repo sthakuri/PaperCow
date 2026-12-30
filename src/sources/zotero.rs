@@ -25,6 +25,8 @@ pub struct Item {
     pub tries: Vec<String>,
     /// Set when the item is itself a PDF, not a paper with files under it.
     pub standalone_pdf: bool,
+    /// The tags the user gave it. Those Zotero added by itself from a web page are left out.
+    pub tags: Vec<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -130,10 +132,11 @@ static EXTRA_DOI: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"
 fn item(v: &Value) -> Option<Item> {
     let d = &v["data"];
     let (key, title) = (s(v, "/key"), s(d, "/title"));
+    let tags: Vec<String> = d["tags"].as_array().into_iter().flatten().filter(|t| t["type"].as_u64() != Some(1)).map(|t| s(t, "/tag")).collect();
     match s(d, "/itemType").as_str() {
         "note" | "annotation" => return None,
         "attachment" => {
-            return (s(d, "/contentType") == "application/pdf").then(|| Item { key, title, tries: vec![], standalone_pdf: true });
+            return (s(d, "/contentType") == "application/pdf").then(|| Item { key, title, tries: vec![], standalone_pdf: true, tags });
         }
         _ => {}
     }
@@ -146,7 +149,7 @@ fn item(v: &Value) -> Option<Item> {
     if let Some(a) = arxiv { tries.push(a) }
     if url.starts_with("http") && !url.contains("arxiv.org") { tries.push(url) }
     if title.trim().len() >= 4 { tries.push(title.trim().to_string()) }
-    Some(Item { key, title, tries, standalone_pdf: false })
+    Some(Item { key, title, tries, standalone_pdf: false, tags })
 }
 
 /// Zotero's web storage answers a file request with a redirect to a signed
@@ -206,7 +209,8 @@ mod tests {
 
     #[test]
     fn reads_what_to_look_up() {
-        let i = item(&json!({"key": "AAAA1111", "data": {"itemType": "journalArticle", "title": "A Paper", "DOI": "https://doi.org/10.1234/X.", "url": "https://example.org/a", "extra": ""}})).unwrap();
+        let i = item(&json!({"key": "AAAA1111", "data": {"itemType": "journalArticle", "title": "A Paper", "DOI": "https://doi.org/10.1234/X.", "url": "https://example.org/a", "extra": "", "tags": [{"tag": "sleep"}, {"tag": "Automatic", "type": 1}, {"tag": "mice", "type": 0}]}})).unwrap();
+        assert_eq!(i.tags, ["sleep", "mice"]);
         assert_eq!(i.tries, ["10.1234/x", "https://example.org/a", "A Paper"]);
         let i = item(&json!({"key": "B", "data": {"itemType": "preprint", "title": "Attention", "archiveID": "arXiv:1706.03762", "url": "https://arxiv.org/abs/1706.03762v5"}})).unwrap();
         assert_eq!(i.tries, ["1706.03762", "Attention"]);

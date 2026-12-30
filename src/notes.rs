@@ -133,7 +133,7 @@ mod tests {
         let md = markdown(&w, "anon2020quoted", &n, true);
         assert!(md.starts_with("---\ntitle: \"A \\\"quoted\\\" title\"\n"), "{md}");
         assert!(md.contains("> hot loops are compiled first\n>\n> — p. 2 (yellow)\n\nKey idea"), "{md}");
-        db::delete(&mut c, id).unwrap();
+        db::delete(&mut c, &[id]).unwrap();
         assert!(all(&c, id).unwrap().is_empty());
     }
 }

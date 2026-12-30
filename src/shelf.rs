@@ -88,6 +88,22 @@ pub fn change(c: &mut Connection, x: &Change) -> Result<()> {
     Ok(())
 }
 
+/// Give a paper brought in from Zotero the tags its item has there. Only tags that are new
+/// in Zotero since the last sync are added, so one taken off here stays off. True when any was.
+pub fn tags_from_zotero(c: &mut Connection, key: &str, tags: &[String]) -> Result<bool> {
+    let Some(id) = crate::db::zotero_here(c, key)? else { return Ok(false) };
+    let now: Vec<String> = tags.iter().filter_map(|t| name_ok(t).ok()).collect();
+    let was: Vec<String> = serde_json::from_str(&c.query_row("SELECT tags FROM zotero_items WHERE key=?1", [key], |r| r.get::<_, String>(0))?).unwrap_or_default();
+    if now == was { return Ok(false) }
+    let has: Vec<String> = c.prepare("SELECT tag FROM paper_tags WHERE paper_id=?1")?.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let within = |l: &[String], t: &str| l.iter().any(|x| x.eq_ignore_ascii_case(t));
+    let tag: Vec<String> = now.iter().filter(|t| !within(&was, t) && !within(&has, t)).cloned().collect();
+    let any = !tag.is_empty();
+    if any { change(c, &Change { ids: vec![id], tag, ..Default::default() })? }
+    c.execute("UPDATE zotero_items SET tags=?2 WHERE key=?1", params![key, serde_json::to_string(&now)?])?;
+    Ok(any)
+}
+
 /// The papers that `collection=3`, `tag=x` and `status=done` leave over. None when nothing is asked.
 pub fn scope(c: &Connection, q: &HashMap<String, String>) -> Result<Option<Vec<i64>>> {
     let get = |k: &str| q.get(k).map(String::as_str).filter(|v| !v.is_empty());
@@ -104,6 +120,25 @@ pub fn scope(c: &Connection, q: &HashMap<String, String>) -> Result<Option<Vec<i
 mod tests {
     use super::*;
     use crate::{db, model::Work};
+    #[test]
+    fn zotero_tags_come_once() {
+        let t = tempfile::tempdir().unwrap();
+        let mut c = db::open(t.path()).unwrap();
+        let id = db::insert(&c, &Work { title: "A paper".into(), ..Default::default() }, true).unwrap();
+        // Brought in before tags were: they come with the next sync.
+        db::zotero_mark(&c, "AAAA1111", id).unwrap();
+        change(&mut c, &Change { ids: vec![id], tag: vec!["Mine".into(), "sleep".into()], ..Default::default() }).unwrap();
+        let l = |t: &[&str]| t.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let has = |c: &Connection| labels_of(c, id).unwrap()["tags"].clone();
+        assert!(tags_from_zotero(&mut c, "AAAA1111", &l(&["Sleep", "to  read", &"x".repeat(200)])).unwrap());
+        assert_eq!(has(&c), json!(["Mine", "sleep", "to read"]));
+        change(&mut c, &Change { ids: vec![id], untag: l(&["to read"]), ..Default::default() }).unwrap();
+        assert!(!tags_from_zotero(&mut c, "AAAA1111", &l(&["Sleep", "to read"])).unwrap(), "a tag taken off here stays off");
+        assert!(tags_from_zotero(&mut c, "AAAA1111", &l(&["new", "to read"])).unwrap());
+        assert_eq!(has(&c), json!(["Mine", "new", "sleep"]), "only the new one is added, and nothing is taken away");
+        db::delete(&mut c, &[id]).unwrap();
+        assert!(!tags_from_zotero(&mut c, "AAAA1111", &l(&["other"])).unwrap());
+    }
     #[test]
     fn sorts_and_filters() {
         let t = tempfile::tempdir().unwrap();
