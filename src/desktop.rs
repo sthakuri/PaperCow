@@ -9,11 +9,11 @@ use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     platform::run_return::EventLoopExtRunReturn,
-    window::{Icon, WindowBuilder},
+    window::{Fullscreen, Icon, WindowBuilder},
 };
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
-enum Ev { Title(String) }
+enum Ev { Title(String), Full(bool) }
 
 /// Show `url` (an address on this computer's PaperCow server) until the window is closed.
 pub fn show(url: &str, data_dir: &Path) -> Result<()> {
@@ -31,6 +31,7 @@ pub fn show(url: &str, data_dir: &Path) -> Result<()> {
     let mut ctx = WebContext::new(Some(data_dir.join("webview")));
     let origin = url.find("/#").map_or(url, |i| &url[..=i]).to_string();
     let proxy = events.create_proxy();
+    let full = events.create_proxy();
     let webview = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_url(url)
         .with_devtools(cfg!(debug_assertions))
@@ -40,6 +41,12 @@ pub fn show(url: &str, data_dir: &Path) -> Result<()> {
             false
         })
         .with_new_window_req_handler(|u, _| { outside(&u); NewWindowResponse::Deny })
+        // WebView2 can't fill the screen by itself, so reading mode asks the window to.
+        .with_ipc_handler(move |r| match r.body().as_str() {
+            "fullscreen" => { let _ = full.send_event(Ev::Full(true)); }
+            "window" => { let _ = full.send_event(Ev::Full(false)); }
+            _ => {}
+        })
         .with_document_title_changed_handler(move |t| { let _ = proxy.send_event(Ev::Title(t)); })
         .build(&window)
         .context("The PaperCow window needs Microsoft Edge WebView2, which comes with Windows 11. \
@@ -49,6 +56,7 @@ pub fn show(url: &str, data_dir: &Path) -> Result<()> {
         *flow = ControlFlow::Wait;
         match e {
             Event::UserEvent(Ev::Title(t)) => window.set_title(&t),
+            Event::UserEvent(Ev::Full(on)) => window.set_fullscreen(on.then_some(Fullscreen::Borderless(None))),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             _ => {}
         }

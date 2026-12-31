@@ -16,6 +16,7 @@ import { termsView } from "./terms.js";
 import { explainView } from "./explain.js";
 import { noText, scanBar } from "./ocr.js";
 import { printDialog } from "./print.js";
+import { createPen } from "./pen.js";
 
 const $ = (id) => document.getElementById(id);
 export const S = { id: 0, paper: null, watch: null, preprint: false, notes: [], tab: "overview", data: {} };
@@ -80,6 +81,7 @@ export function show(r) {
   $("q").value = "";
   if (!same) reader.setMarks([]);
   loadNotes();
+  pen.load();
   loadPdf();
   go(S.tab);
 }
@@ -105,6 +107,7 @@ async function route() {
 
 /** A page about the whole library, shown where the library list goes. */
 function across(view, title) {
+  readingMode(false);
   reader.close();
   hidePop();
   S.id = 0;
@@ -129,6 +132,7 @@ export function openAt(id, page, quote) {
 const sel = new Set();
 
 async function library() {
+  readingMode(false);
   reader.close();
   hidePop();
   S.id = 0;
@@ -368,6 +372,7 @@ export function go(tab, then) {
   for (const b of $("rail").children) b.setAttribute("aria-current", b.dataset.tab === tab);
   if (tab === "paper") return;
   S.tab = tab;
+  S.stale = false;
   const box = $("panel");
   box.scrollTop = 0;
   fill(box);
@@ -375,8 +380,25 @@ export function go(tab, then) {
   counts();
   early();
 }
+/** One panel at a time, at the same widths as in app.css. */
+const narrow = () => matchMedia("(max-width:900px),(max-width:1100px) and (orientation:portrait)").matches;
+
+/** Reading mode: only the paper, on the whole screen. */
+export function readingMode(on) {
+  const b = document.body.classList;
+  if (b.contains("focus") === on) return;
+  hidePop();
+  if (on && narrow()) go("paper");
+  b.toggle("focus", on);
+  $("focus").textContent = on ? "Leave reading mode" : "Reading mode";
+  $("focus").setAttribute("aria-pressed", String(on));
+  if (window.ipc) window.ipc.postMessage(on ? "fullscreen" : "window"); // the Windows app
+  else if (on) document.documentElement.requestFullscreen?.().catch(() => {}); // refused: it fills the window instead
+  else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (!on && S.stale && S.tab === "notes" && $("panel").offsetParent) go("notes");
+}
 export function toPage(page, quote) {
-  if (matchMedia("(max-width:900px)").matches) go("paper");
+  if (narrow()) go("paper");
   reader.jump(page, quote);
 }
 
@@ -863,7 +885,8 @@ function activity(box) {
 }
 
 // ---- PDF ----
-const reader = await createReader(pdfjs, $, { cite: citePop, text: sendText, select: offerHighlight, mark: openMark });
+const reader = await createReader(pdfjs, $, { cite: citePop, text: sendText, select: offerHighlight, mark: openMark, page: (div, n) => pen.draw(div, n), paint: (g, n, w, h) => pen.paint(g, n, w, h) });
+const pen = createPen($, reader);
 
 async function sendText(pages) {
   // The built-in extractor found nothing; use the text the browser can see.
@@ -927,7 +950,7 @@ async function citePop(find, x, y, jump) {
   const close = (f) => () => { hidePop(); f(); };
   fill(pop, el("strong", {}, w ? w.title : r.text), w && el("span", { class: "small soft" }, [names(w.authors), w.venue, year(w), w.cited_by != null && plural(w.cited_by, "citation")].filter(Boolean).join(", ")),
     el("div", { class: "row" }, el("button", { class: "solid", onclick: close(() => openPaper(w ? openKey(w) : refTitle(r.text))) }, w ? "Open paper" : "Search for it"),
-      el("button", { class: "btn", onclick: close(() => jump ? jump() : go("references", hit.no)) }, jump ? "Go to entry" : "Show in list"),
+      el("button", { class: "btn", onclick: close(() => { if (jump) return jump(); readingMode(false); go("references", hit.no); }) }, jump ? "Go to entry" : "Show in list"),
       safeUrl(w?.landing) && el("a", { href: w.landing, target: "_blank", rel: "noopener noreferrer" }, "Website")));
   place();
   pop.querySelector("button").focus({ preventScroll: true });
@@ -941,13 +964,22 @@ $("file").onchange = (e) => { uploadPdf(e.target.files[0]); e.target.value = "";
 $("upLabel").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
 $("settings").onclick = () => openSettings($("dlg"), () => { flash("Settings saved"); if (S.id) { S.data = {}; go(S.tab.startsWith("author") ? "people" : S.tab); } else library(); });
 addEventListener("popstate", route);
-addEventListener("keydown", (e) => { if (e.key === "Escape") hidePop(); });
-$("print").onclick = () => printDialog(reader);
+$("focus").onclick = () => readingMode(!document.body.classList.contains("focus"));
+addEventListener("keydown", (e) => {
+  if (e.key === "F11" && !$("desk").hidden && !$("dlg").open) { e.preventDefault(); if (!e.repeat) $("focus").click(); }
+  if (e.key !== "Escape" || $("dlg").open) return;
+  // One thing at a time: the pop-up first, then the search words, then reading mode.
+  if (!$("pop").hidden) hidePop();
+  else if (!(e.target === $("find") && $("find").value)) readingMode(false);
+});
+// In a browser, Escape leaves full screen without telling the page which key it was.
+addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) readingMode(false); });
+$("print").onclick = () => printDialog(reader, pen.drawn());
 // The browser would print the window; what is wanted is the paper.
 addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "p" || $("desk").hidden || !reader.count()) return;
   e.preventDefault();
-  printDialog(reader);
+  printDialog(reader, pen.drawn());
 });
 addEventListener("pointerdown", (e) => { if (!$("pop").contains(e.target)) hidePop(); });
 let depth = 0;
@@ -960,7 +992,7 @@ addEventListener("drop", (e) => { if (hasFile(e)) { e.preventDefault(); depth = 
 const setWidth = (px) => { const w = Math.max(300, Math.min(px, innerWidth - 480)); $("desk").style.setProperty("--pw", w + "px"); try { localStorage.pw = w; } catch { /* private mode */ } };
 try { if (localStorage.pw) setWidth(+localStorage.pw); } catch { /* private mode */ }
 $("grip").onpointerdown = (e) => { $("grip").setPointerCapture(e.pointerId); $("grip").onpointermove = (m) => setWidth(m.clientX - $("panel").getBoundingClientRect().left); };
-$("grip").onpointerup = () => { $("grip").onpointermove = null; };
+$("grip").onpointerup = $("grip").onpointercancel = () => { $("grip").onpointermove = null; };
 $("grip").onkeydown = (e) => { const d = { ArrowLeft: -30, ArrowRight: 30 }[e.key]; if (d) setWidth($("panel").offsetWidth + d); };
 
 rail();

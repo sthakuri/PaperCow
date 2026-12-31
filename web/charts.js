@@ -1,4 +1,4 @@
-import { el, svg, tip, plural } from "./ui.js";
+import { el, svg, hint, plural } from "./ui.js";
 
 /** The paper's place in time: each dot is a paper, by year. Ochre came before, blue came after. */
 export function lineage(me, refs, cites, total, open) {
@@ -31,7 +31,7 @@ export function lineage(me, refs, cites, total, open) {
     c.items.sort((a, b) => (b.cited_by || 0) - (a.cited_by || 0));
     c.items.slice(0, cap).forEach((w, i) => {
       const cy = base - step * (i + 0.5) - 1;
-      s.append(svg("g", { class: "dot", onclick: () => { tip(); open(w); }, onpointermove: (e) => tip(e, `${w.title} (${w.year}${w.cited_by != null ? `, ${plural(w.cited_by, "citation")}` : ""})`), onpointerleave: () => tip() },
+      s.append(svg("g", { class: "dot", ...hint(`${w.title} (${w.year}${w.cited_by != null ? `, ${plural(w.cited_by, "citation")}` : ""})`, () => open(w)) },
         svg("rect", { x: cx - 5, y: cy - step / 2, width: 10, height: step, fill: "transparent" }), svg("circle", { cx, cy, r, fill: `var(--${c.kind})` })));
     });
     if (c.items.length > cap) s.append(svg("text", { x: cx, y: base - step * cap - 4, "text-anchor": "middle", style: "font-size:9px" }, `+${c.items.length - cap}`));
@@ -57,7 +57,7 @@ export function bars(data, title, color = "var(--ink)") {
   const best = all.reduce((a, b) => (b.count > a.count ? b : a));
   all.forEach((d, i) => {
     const h = d.count ? Math.max(2, (d.count / max) * (H - top)) : 0, x = i * w, rr = Math.min(4, h, (w - 2) / 2), bw = Math.max(1, w - 2);
-    s.append(svg("g", { onpointermove: (e) => tip(e, `${d.year}: ${d.count.toLocaleString()}${d.part ? " so far" : ""}`), onpointerleave: () => tip() },
+    s.append(svg("g", hint(`${d.year}: ${d.count.toLocaleString()}${d.part ? " so far" : ""}`),
       svg("rect", { x, y: 0, width: w, height: H, fill: "transparent" }),
       h > 0 && svg("path", { d: `M${x},${H}v${-(h - rr)}q0,${-rr} ${rr},${-rr}h${bw - 2 * rr}q${rr},0 ${rr},${rr}v${h - rr}z`, fill: color, opacity: d.part ? 0.5 : 1 })));
     if (d === best) s.append(svg("text", { x: x + bw / 2, y: H - h - 4, "text-anchor": i === 0 ? "start" : "middle" }, d.count.toLocaleString()));
@@ -121,9 +121,7 @@ export function libraryMap(d, { open, openMissing }) {
   const hover = (g, text, go) => {
     g.setAttribute("tabindex", "0");
     g.setAttribute("aria-label", text);
-    g.onpointermove = (e) => tip(e, text);
-    g.onpointerleave = () => tip();
-    g.onclick = () => { tip(); go(); };
+    Object.assign(g, hint(text, go));
     g.onkeydown = (e) => { if (e.key === "Enter") go(); };
   };
   const groupName = (g) => d.groups[g]?.name;

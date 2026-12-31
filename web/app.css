@@ -70,6 +70,12 @@ label.btn{cursor:pointer;margin-left:auto}
 .gap{flex:1}
 .stage{position:relative;flex:1;min-height:0}
 #viewerBox{position:absolute;inset:0;overflow:auto;background:var(--desk)}
+#viewerBox{touch-action:pan-x pan-y;overscroll-behavior:contain}
+#viewerBox.pen{touch-action:none}
+.inkLayer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5}
+.inkLayer polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}
+#penBar .btn[aria-pressed=true]{background:var(--solid);color:var(--solidink);border-color:var(--solid)}
+#penBar .swatches{margin-inline:.5rem}
 #noPdf{position:absolute;inset:0;background:var(--desk);display:grid;place-content:center;padding:2rem;gap:.8rem;justify-items:start}
 #noPdf p{max-width:32rem}
 #noPdf .row{display:flex;gap:.5rem;flex-wrap:wrap}
@@ -253,7 +259,31 @@ table.meta .acts .text{margin-inline:.25rem}
 .facts dt strong{color:var(--ink);overflow-wrap:anywhere}
 #pop.slim{flex-wrap:wrap;max-width:calc(100vw - 1rem)}
 
-@media(max-width:900px){
+/* A screen that can be touched: room for a finger. */
+@media(any-pointer:coarse){
+ .btn,.solid,.brand,select,input:not([type=checkbox],[type=radio]){min-height:2.75rem}
+ .tools .btn,.tools input,.tools select{min-height:2.6rem;min-width:2.6rem}
+ .tools{gap:.5rem}
+ a.btn,label.btn{display:inline-flex;align-items:center}
+ #rail button{padding-block:.62rem}
+ #rail{overscroll-behavior:contain}
+ #desk{grid-template-columns:9.8rem var(--pw,29rem) 18px minmax(0,1fr)}
+ #grip{display:grid;place-content:center}
+ #grip::before{content:"";width:4px;height:3rem;border-radius:2px;background:var(--soft)}
+ .text{padding-block:.35rem}
+ .pg{padding:.3rem .7rem}
+ .chip{padding:.45rem 1rem}
+ .views a{padding:.7rem .9rem}
+ details>summary{padding-block:.7rem}
+ .swatches{gap:.7rem}
+ .swatch{width:2.5rem;height:2.5rem}
+ .check{align-items:center;min-height:2.5rem}
+ input[type=checkbox],input[type=radio],.all input,.shelf input[type=checkbox]{width:1.45rem;height:1.45rem}
+ .shelf li{grid-template-columns:1.8rem 4.5rem 1fr auto}
+ .citeLayer button::after{content:"";position:absolute;inset:-6px -3px}
+}
+
+@media(max-width:900px),(max-width:1100px) and (orientation:portrait){
  .top{flex-wrap:wrap}.top form{order:5;flex-basis:100%;max-width:none}
  #desk{display:flex;flex-direction:column}
  #rail{flex-direction:row;flex:none;padding:0}
@@ -261,11 +291,17 @@ table.meta .acts .text{margin-inline:.25rem}
  #rail button[aria-current=true]{border-bottom-color:var(--ink)}
  #rail .paperTab{display:block}
  #grip{display:none}
+ #rail{scrollbar-width:thin}
  #panel,#reader{flex:1;min-height:0}
  #desk.reading #panel,#desk:not(.reading) #reader{display:none}
  #find{width:8rem}
- .shelf li{grid-template-columns:1.4rem 3rem 1fr}
+ .shelf li{grid-template-columns:1.8rem 3rem 1fr}
 }
+
+/* Reading mode: nothing but the paper and its controls. */
+body.focus .top,body.focus #rail,body.focus #panel,body.focus #grip{display:none}
+body.focus #desk{display:flex;flex-direction:column}
+body.focus #desk #reader{display:flex;flex:1}
 
 #printed{display:none}
 @media print{

@@ -27,6 +27,10 @@ pub fn open(dir: &Path) -> Result<Connection> {
             id INTEGER PRIMARY KEY, paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
             page INTEGER NOT NULL DEFAULT 0, quote TEXT NOT NULL DEFAULT '', nth INTEGER NOT NULL DEFAULT 0,
             color TEXT NOT NULL DEFAULT 'yellow', note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS ink(
+            id INTEGER PRIMARY KEY, paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+            page INTEGER NOT NULL, color TEXT NOT NULL, width REAL NOT NULL, points TEXT NOT NULL, at INTEGER NOT NULL);
+         CREATE INDEX IF NOT EXISTS ink_by_paper ON ink(paper_id);
          CREATE TABLE IF NOT EXISTS watches(
             id INTEGER PRIMARY KEY, kind TEXT NOT NULL, target TEXT NOT NULL, label TEXT NOT NULL,
             checked_at INTEGER, problem TEXT NOT NULL DEFAULT '', UNIQUE(kind, target));

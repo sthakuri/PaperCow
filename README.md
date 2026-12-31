@@ -64,9 +64,20 @@ PaperCow only reads from Zotero; it never changes your Zotero library. Items it 
 
 ## Reading a paper
 
-**Print.** Choose **Print** above the PDF, or press Ctrl+P. Print all pages, the one you are on, or some of them, with or without your highlights. Pages are sent to the printer as pictures, so text in a PDF saved this way can't be selected; for that, use the original file.
+**Print.** Choose **Print** above the PDF, or press Ctrl+P. Print all pages, the one you are on, or some of them, with or without your highlights and drawings. Pages are sent to the printer as pictures, so text in a PDF saved this way can't be selected; for that, use the original file.
 
 **Explain or translate a passage.** Select text in the PDF and choose **Explain** or **Translate**. The answer uses the rest of the paper as context, and you can save it as a note. This needs an AI model; without one, you get the abbreviations in the passage and related passages from the paper.
+
+**Reading mode.** Choose **Reading mode** above the PDF, or press F11, to see only the paper, on the whole screen. The page controls and the pen tools stay. Press Esc or F11, or choose **Leave reading mode**, to go back. Things that open in a side panel, such as Explain, also bring the panels back.
+
+**Touch and pen.** On a touch screen such as a Microsoft Surface, buttons and lists are larger. On the page:
+
+- **Fingers:** drag to scroll, pinch to zoom. Hold a finger on a word to select it, and keep it down and drag to select more. Tap a highlight to open it. In a chart or the map, the first tap says what a dot is and the second opens it.
+- **Pen:** the first time you bring a pen, such as the Surface Slim Pen, near the window, a bar with its tools appears above the page. **Select text** offers the same choices as the mouse, **Highlight** marks what you drag over straight away, **Draw** writes on the page, thicker when you press harder, and **Erase** removes lines, and highlights that have no note.
+- **Pen buttons:** the other end of the pen always erases. Drag with the side button held to select text while you draw, or to highlight while you select.
+- **Undo** (or Ctrl+Z) takes back what the pen did last.
+
+Drawings are saved as you go and can be printed with your highlights.
 
 **Copy a table.** In the Figures panel, choose **Get as CSV** under a table, compare the result with the page, then copy or save it.
 
@@ -168,6 +179,7 @@ The number next to a panel's name is how much is in it; for Score it is the scor
 - **A published version can be missed** when its title changed and neither arXiv nor Crossref links the two.
 - **Citations are only as good as the public record.** Check names, capitals and page numbers before you submit. Formatted styles are plain text, without italics.
 - **Highlights are kept by PaperCow, not written into the PDF.** Scans need their text recognized first.
+- **Drawings stay where you put them on the page.** If you replace the PDF with one laid out differently, highlights move with their words but drawings don't. Handwriting is not turned into text, and is not in the exported notes.
 - **Reviews take two screeners at most**, and each record counts as one report and one study.
 - **A meta-analysis is only as good as its numbers and the choice of studies.** You enter the numbers yourself, and PaperCow can't tell whether the studies are similar enough to combine. It doesn't offer Mantel-Haenszel or other methods for rare events, network meta-analysis or meta-regression. Meta-analyses are not part of the files you share with a second screener.
 - **Backups are made only when you ask.** There is no automatic backup.
@@ -196,6 +208,7 @@ src/stance.rs     whether citing papers back a paper up or push back
 src/library.rs    across the library: search, compare, asking several papers, the map
 src/follow.rs     watch lists, and preprints that have been published
 src/notes.rs      highlights and notes
+src/ink.rs        drawings made with a pen
 src/cite.rs       BibTeX, RIS and formatted citations, and the .bib file
 src/review.rs     systematic reviews and the PRISMA diagram
 src/meta.rs       meta-analysis: effect sizes, pooling, forest and funnel plots
@@ -206,6 +219,7 @@ src/llm.rs        Claude and OpenAI-style models
 src/sources/      one file per outside service
 web/              the interface (no build step, packed into the program)
 web/across.js     the library pages: search, compare, ask, map
+web/pen.js        the pen and its tools, and selecting with a finger
 web/ocr.js        text recognition, run in the window with Tesseract
 web/tables.js     rows and columns of a table, from word positions
 web/figures.js, terms.js, explain.js, notes.js, cite.js, follow.js, review.js, meta.js, organize.js, backup.js, print.js  one per feature

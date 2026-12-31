@@ -1,5 +1,5 @@
 // Explaining or translating a passage selected in the PDF.
-import { S, say, flash, go } from "./app.js";
+import { S, say, flash, go, readingMode } from "./app.js";
 import { api, el, fill, pageChip } from "./ui.js";
 import { drawAnswer, events } from "./chat.js";
 import { addNote } from "./notes.js";
@@ -14,6 +14,7 @@ let now = null, turn = 0;
 /** `parts` is the selection, one entry per page; `image` a picture of it, or "". */
 export function explain(parts, image, mode) {
   now = { id: S.id, parts, image, mode, text: "", meta: null, error: "", busy: false };
+  readingMode(false);
   go("explain");
   ask();
 }

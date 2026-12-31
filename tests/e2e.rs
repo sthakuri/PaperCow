@@ -672,6 +672,14 @@ async fn follows_preprints_notes_and_citations() {
     assert!(text(format!("{b}/notes.md")).await.1.contains("Compare with ours"));
     assert!(del(format!("{u}/notes/{nid}")).await["notes"].as_array().unwrap().is_empty());
 
+    // Drawings.
+    let (st, l) = p(format!("{u}/ink"), json!({"page": 1, "color": "blue", "width": 3, "points": [0.1, 0.1, 0.5, 0.2, 0.2, 0.7]})).await;
+    assert_eq!(st, 200, "{l}");
+    assert_eq!(p(format!("{u}/ink"), json!({"page": 1, "color": "blue", "width": 3, "points": [0.1, 7, 0.5]})).await.0, 400);
+    assert_eq!(g(format!("{u}/ink")).await["lines"][0]["points"][5], 0.7);
+    del(format!("{u}/ink/{}", l["id"])).await;
+    assert!(g(format!("{u}/ink")).await["lines"].as_array().unwrap().is_empty());
+
     // Citations in other formats.
     assert_eq!(g(format!("{b}/export?format=ris")).await["count"], 2);
     let a = g(format!("{b}/export?format=apa&ids={id}")).await;

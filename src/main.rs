@@ -16,6 +16,7 @@ mod figures;
 mod follow;
 mod http;
 mod ids;
+mod ink;
 mod insight;
 mod library;
 mod llm;
@@ -269,6 +270,8 @@ fn router(app: App) -> Router {
         .route("/api/papers/{id}/notes", get(note_list).post(note_add))
         .route("/api/papers/{id}/notes/{note}", post(note_edit).delete(note_delete))
         .route("/api/papers/{id}/notes.md", get(note_file))
+        .route("/api/papers/{id}/ink", get(ink_list).post(ink_add))
+        .route("/api/papers/{id}/ink/{line}", delete(ink_delete))
         .route("/api/papers/{id}/published", get(published).post(published_choice))
         .route("/api/papers/{id}/references", get(references))
         .route("/api/papers/{id}/citations", get(citations))
@@ -300,7 +303,8 @@ fn router(app: App) -> Router {
 
 /// After anything that may have changed the library, bring the .bib file up to date.
 async fn keep_bib(State(a): State<App>, req: Request, next: Next) -> Response {
-    let changes = !matches!(*req.method(), Method::GET | Method::HEAD);
+    // Drawing saves every line on its own and never changes a citation.
+    let changes = !matches!(*req.method(), Method::GET | Method::HEAD) && !req.uri().path().contains("/ink");
     let r = next.run(req).await;
     if changes && r.status().is_success() { cite::sync(&a) }
     r
@@ -743,6 +747,13 @@ async fn note_file(State(a): State<App>, Path(id): Path<i64>) -> Out<Response> {
     Ok(file(&format!("{key}.md"), "text/markdown", notes::markdown(&w, &key, &notes::all(&c, id)?, true)))
 }
 async fn all_notes(State(a): State<App>) -> Out<Response> { Ok(file("papercow-notes.md", "text/markdown", notes::everything(&a.db())?)) }
+
+async fn ink_list(State(a): State<App>, Path(id): Path<i64>) -> Out { Ok(Json(json!({"lines": ink::all(&a.db(), id)?}))) }
+async fn ink_add(State(a): State<App>, Path(id): Path<i64>, Json(l): Json<ink::Line>) -> Out { Ok(Json(json!({"id": ink::add(&a.db(), id, &l)?}))) }
+async fn ink_delete(State(a): State<App>, Path((id, line)): Path<(i64, i64)>) -> Out {
+    ink::delete(&a.db(), id, line)?;
+    Ok(Json(json!({})))
+}
 
 // ---- citations ----
 

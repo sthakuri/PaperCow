@@ -13,7 +13,8 @@ function took(id, d) {
   S.data.notes = d;
   counts();
   markPages(d.notes);
-  if (S.tab === "notes") go("notes");
+  // While only the paper is showing, stay there and draw the list later.
+  if (S.tab === "notes") document.getElementById("panel").offsetParent ? go("notes") : (S.stale = true);
 }
 const change = async (path, body, method) => {
   const id = S.id;
@@ -31,35 +32,43 @@ export async function loadNotes() {
 const swatches = (current, pick) => el("span", { class: "swatches", role: "group", "aria-label": "Highlight color" }, Object.entries(COLORS).map(([c, name]) =>
   el("button", { type: "button", class: "swatch hl-" + c, title: name, "aria-label": name, "aria-pressed": String(c === current), onpointerdown: (e) => e.preventDefault(), onclick: () => pick(c) })));
 
+/** Save a highlight for each part, all in one color. Resolves to the saved notes, or null when one could not be saved. */
+export async function highlight(parts, color = lastColor) {
+  lastColor = color;
+  const out = [];
+  for (const p of parts) {
+    const d = await change("", { ...p, color });
+    if (!d) return null;
+    out.push(d.notes.find((n) => n.id === d.id));
+  }
+  return out;
+}
+export const unhighlight = (n) => change("/" + n.id, null, "DELETE");
+/** Color buttons for the pen, which shares the last color used. */
+export const penColors = (picked) => swatches(lastColor, (c) => { lastColor = c; picked(); });
+
 /** Text was selected in the PDF. `parts` has one entry per page it touches. */
 export function offerHighlight(parts, x, y) {
   const save = async (color) => {
-    lastColor = color;
     getSelection().removeAllRanges();
     hidePop();
-    let first = null;
-    for (const p of parts) {
-      const d = await change("", { ...p, color });
-      if (!d) return null;
-      first ??= d.notes.find((n) => n.id === d.id);
-    }
-    return first;
+    return (await highlight(parts, color))?.[0];
   };
   const copy = async () => { try { await navigator.clipboard.writeText(parts.map((p) => p.quote).join(" ")); hidePop(); } catch { say("Copying was blocked", true); } };
   const ask = (mode) => () => { const image = mode === "explain" ? picture() : ""; getSelection().removeAllRanges(); hidePop(); explain(parts, image, mode); };
   const button = (label, onclick) => el("button", { class: "btn", onpointerdown: (e) => e.preventDefault(), onclick }, label);
   popAt(x, y, "Highlight", "slim", swatches(null, save),
-    button("Add a note", async () => { const n = await save(lastColor); if (n) openMark(n, x, y); }), button("Copy", copy),
+    button("Add a note", async () => { const n = await save(lastColor); if (n) openMark(n, x, y, true); }), button("Copy", copy),
     button("Explain", ask("explain")), button("Translate", ask("translate")));
 }
 
-/** A highlight was clicked. */
-export function openMark(n, x, y) {
+/** A highlight was clicked. `write` puts the cursor in the note, which on a touch screen also brings up the keyboard. */
+export function openMark(n, x, y, write) {
   const t = el("textarea", { rows: 4, value: n.note, placeholder: "Your note", "aria-label": "Your note" });
   popAt(x, y, "Highlight", "", swatches(n.color, async (color) => { lastColor = color; hidePop(); await change("/" + n.id, { color, note: t.value }); }), t,
     el("div", { class: "row" }, el("button", { class: "solid", onclick: async () => { hidePop(); await change("/" + n.id, { note: t.value }); } }, "Save"),
       removeButton(n)));
-  t.focus({ preventScroll: true });
+  if (write) t.focus({ preventScroll: true });
 }
 
 /** The first press asks, the second deletes. */

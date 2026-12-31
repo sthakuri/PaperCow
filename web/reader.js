@@ -162,6 +162,7 @@ export async function createReader(pdfjs, $, on) {
     layer.before(over);
   }
   bus.on("textlayerrendered", ({ source, pageNumber }) => drawMarks(source.div, pageNumber));
+  bus.on("pagerendered", ({ source, pageNumber }) => on.page(source.div, pageNumber));
 
   function setMarks(list) {
     marks = list;
@@ -194,6 +195,7 @@ export async function createReader(pdfjs, $, on) {
         }
       } finally { holder.remove(); }
     }
+    if (withMarks) on.paint(canvas.getContext("2d"), n, canvas.width, canvas.height);
     const blob = await new Promise((r) => canvas.toBlob(r));
     canvas.width = canvas.height = 0; // gives the memory back right away
     if (!blob) throw new Error("page " + n + " is too large");
@@ -249,8 +251,8 @@ export async function createReader(pdfjs, $, on) {
     out.height = Math.max(1, Math.round(h * fit));
     try { out.getContext("2d").drawImage(from, (x0 - c.left) * k, (y0 - c.top) * k, w, h, 0, 0, out.width, out.height); return out.toDataURL("image/png").split(",")[1] || ""; } catch { return ""; }
   }
-  let down = false, soon;
-  const offer = () => {
+  let down = false, soon, by = "";
+  const offer = (after = 200) => {
     clearTimeout(soon);
     soon = setTimeout(() => {
       if (down || !doc) return;
@@ -259,24 +261,59 @@ export async function createReader(pdfjs, $, on) {
       const parts = selected();
       if (!parts.length) return;
       const rects = s.getRangeAt(0).getClientRects(), r = rects[rects.length - 1];
-      on.select(parts, r.left, r.bottom);
-    }, 200);
+      on.select(parts, r.left, r.bottom + (by === "touch" ? 20 : 0)); // clear of the handles a finger drags
+    }, after);
   };
-  box.addEventListener("pointerdown", () => { down = true; });
+  box.addEventListener("pointerdown", (e) => { down = true; by = e.pointerType; });
+  // Dragging the handles of a selection made with a finger sends no pointer events, only this.
+  document.addEventListener("selectionchange", () => { if (by === "touch") offer(500); });
+  // Holding a finger or the pen down opens the browser's menu, on top of ours.
+  box.addEventListener("contextmenu", (e) => { if (by === "touch" || by === "pen") e.preventDefault(); });
   addEventListener("pointerup", () => { if (down) { down = false; offer(); } });
   addEventListener("pointercancel", () => { down = false; });
   box.addEventListener("keyup", (e) => { if (e.shiftKey || e.key === "Shift") offer(); });
   // The marks lie under the text so it can still be selected; find the one under a click.
+  function markAt(page, x, y) {
+    for (const i of page?.querySelectorAll(HL + " i") || []) {
+      const r = i.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+      const mark = marks.find((m) => m.id === +i.dataset.id);
+      if (mark) return { mark, bottom: r.bottom };
+    }
+    return null;
+  }
   box.addEventListener("click", (e) => {
     if (!getSelection().isCollapsed || e.target.closest("a, button")) return;
-    for (const i of e.target.closest(".page")?.querySelectorAll(HL + " i") || []) {
-      const r = i.getBoundingClientRect();
-      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
-        const m = marks.find((x) => x.id === +i.dataset.id);
-        if (m) return on.mark(m, e.clientX, r.bottom);
-      }
-    }
+    const m = markAt(e.target.closest(".page"), e.clientX, e.clientY);
+    if (m) on.mark(m.mark, e.clientX, m.bottom);
   });
+
+  // ---- two fingers zoom the page, not the whole window ----
+  let pinch = null, frame = 0;
+  const spread = ([a, b]) => ({ d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
+  box.addEventListener("touchstart", (e) => {
+    pinch = null;
+    if (e.touches.length !== 2 || by === "pen" || !doc || !viewer.pagesCount) return;
+    if (e.cancelable) e.preventDefault();
+    const s = spread(e.touches);
+    pinch = { d: s.d, scale: viewer.currentScale, at: s, now: s, free: false };
+  }, { passive: false });
+  box.addEventListener("touchmove", (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    // When the browser is already scrolling with these fingers, leave the moving to it.
+    pinch.free = e.cancelable;
+    if (e.cancelable) e.preventDefault();
+    pinch.now = spread(e.touches);
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      if (!pinch || !doc) return;
+      const { d, scale, at, now, free } = pinch;
+      const want = Math.max(0.25, Math.min(8, (scale * now.d) / d));
+      viewer.updateScale({ drawingDelay: 300, scaleFactor: want / viewer.currentScale, origin: [now.x, now.y], pan: free ? [now.x - at.x, now.y - at.y] : null });
+      pinch.at = now;
+    });
+  }, { passive: false });
+  for (const t of ["touchend", "touchcancel"]) box.addEventListener(t, () => { pinch = null; });
 
   // ---- citations in the text ----
   bus.on("textlayerrendered", ({ source, pageNumber }) => {
@@ -360,6 +397,6 @@ export async function createReader(pdfjs, $, on) {
   let sizing;
   new ResizeObserver(() => { clearTimeout(sizing); sizing = setTimeout(() => { if (doc && viewer.pagesCount && viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width"; }, 120); }).observe(box);
 
-  return { open, close, jump, setMarks, picture, sheet, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
+  return { open, close, jump, setMarks, markAt, selected, picture, sheet, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
     items: async (n) => { if (!doc) throw new Error("no PDF"); return (await (await doc.getPage(n)).getTextContent()).items; } };
 }

@@ -13,7 +13,7 @@ export function pagesOf(text, max) {
   return out.size ? [...out].sort((a, b) => a - b) : null;
 }
 
-export function printDialog(reader) {
+export function printDialog(reader, drawn) {
   const d = document.getElementById("dlg"), max = reader.count(), now = reader.pageNow();
   if (d.open) return;
   if (!max) return say("There is no PDF to print yet", true);
@@ -49,7 +49,7 @@ export function printDialog(reader) {
     addEventListener("afterprint", clear, { once: true });
     print();
   } }, el("label", { class: "f" }, "What to print", which), someRow,
-  reader.marked() && el("label", { class: "check" }, marks, "With my highlights"), note, err,
+  (reader.marked() || drawn) && el("label", { class: "check" }, marks, drawn ? "With my highlights and drawings" : "With my highlights"), note, err,
   el("div", { class: "end" }, el("button", { type: "button", class: "btn", onclick: () => d.close() }, "Cancel"), go)));
   d.showModal();
 }

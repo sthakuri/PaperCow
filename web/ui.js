@@ -63,3 +63,16 @@ export function tip(e, text) {
   t.style.top = (e.clientY + t.offsetHeight + 24 > innerHeight ? e.clientY - t.offsetHeight - 10 : e.clientY + 16) + "px";
 }
 addEventListener("scroll", () => tip(), true);
+
+/** Handlers for a mark in a chart: point at it to read what it is, click to open it. A finger can't point,
+ *  so there the first tap tells what it is and the second opens it. */
+let tapped = null;
+export const hint = (text, go) => ({
+  onpointermove: (e) => { if (e.pointerType !== "touch") tip(e, text); },
+  onpointerleave: (e) => { if (e.pointerType !== "touch") tip(); },
+  onclick: (e) => {
+    if (e.pointerType === "touch" && tapped !== e.currentTarget) { tapped = e.currentTarget; return tip(e, text + (go ? " Tap again to open." : "")); }
+    if (go) { tip(); go(); }
+  },
+});
+addEventListener("pointerdown", (e) => { tip(); if (!tapped?.contains(e.target)) tapped = null; }, true);
