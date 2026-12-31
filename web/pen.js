@@ -31,7 +31,7 @@ export function createPen($, reader) {
   let tool = kept("penTool", TOOLS, "select"), ink = kept("ink", INKS, "black"), width = kept("inkWidth", WIDTHS, "3.5");
   let lines = [], past = [], paper = 0, act = null, quiet = false;
 
-  // ---- the bar, shown once a pen has been seen ----
+  // ---- the bar, shown only while a pen is in use: its tools do nothing for a mouse ----
   function controls() {
     fill(bar, Object.entries(TOOLS).map(([k, name]) => el("button", { class: "btn", "aria-pressed": String(k === tool), onclick: () => { tool = k; keep("penTool", k); controls(); } }, ic(FACES[k], name))),
       tool === "highlight" && penColors(controls),
@@ -40,15 +40,22 @@ export function createPen($, reader) {
         el("select", { "aria-label": "Line width", onchange: (e) => { width = e.target.value; keep("inkWidth", width); } }, Object.entries(WIDTHS).map(([k, name]) => el("option", { value: k, selected: k === width }, name)))],
       el("span", { class: "gap" }), el("button", { class: "btn", disabled: !past.length, onclick: undo }, ic("undo", "Undo")));
   }
+  let penAt = 0, moved = 0;
   function seen(e) {
-    if (e.pointerType !== "pen" || !bar.hidden) return;
-    keep("pen", 1);
-    controls();
-    bar.hidden = false;
+    if (e.pointerType === "pen") {
+      penAt = e.timeStamp;
+      moved = 0;
+      if (bar.hidden) { controls(); bar.hidden = false; }
+    } else if (e.pointerType === "mouse" && !bar.hidden && !act && e.timeStamp - penAt > 500) {
+      // Only when the mouse is really moved. Lifting the pen can leave a stray mouse event behind.
+      moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+      if (moved > 10 || e.type === "pointerdown") bar.hidden = true;
+    }
+    // Fingers change nothing: they scroll the page between two strokes of the pen.
   }
   addEventListener("pointermove", seen);
   addEventListener("pointerdown", seen);
-  if (kept("pen", { 1: 1 }, 0)) { controls(); bar.hidden = false; }
+  try { localStorage.removeItem("pen"); } catch { /* private mode */ } // earlier versions showed the bar for good
 
   function did(steps) { if (steps.length) { past.push(steps); if (past.length > 100) past.shift(); controls(); } }
   async function undo() {

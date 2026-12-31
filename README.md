@@ -75,7 +75,7 @@ Most buttons and tabs are icons. To see the name of one, point at it, reach it w
 **Touch and pen.** On a touch screen such as a Microsoft Surface, buttons and lists are larger. On the page:
 
 - **Fingers:** drag to scroll, pinch to zoom. Hold a finger on a word to select it, and keep it down and drag to select more. Tap a highlight to open it. In a chart or the map, the first tap says what a dot is and the second opens it.
-- **Pen:** the first time you bring a pen, such as the Surface Slim Pen, near the window, a bar with its tools appears above the page. **Select text** offers the same choices as the mouse, **Highlight** marks what you drag over straight away, **Draw** writes on the page, thicker when you press harder, and **Erase** removes lines, and highlights that have no note.
+- **Pen:** when you bring a pen, such as the Surface Slim Pen, near the window, a bar with its tools appears above the page. It goes away when you use the mouse again. **Select text** offers the same choices as the mouse, **Highlight** marks what you drag over straight away, **Draw** writes on the page, thicker when you press harder, and **Erase** removes lines, and highlights that have no note.
 - **Pen buttons:** the other end of the pen always erases. Drag with the side button held to select text while you draw, or to highlight while you select.
 - **Undo** (or Ctrl+Z) takes back what the pen did last.
 
