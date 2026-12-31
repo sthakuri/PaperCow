@@ -75,6 +75,15 @@ label.btn{cursor:pointer;margin-left:auto}
 .pageno input{width:3.2rem;text-align:right}
 #find{width:11rem}
 #panel>*>input[type=search]{width:100%}
+#sections{display:inline-flex;gap:.35rem;min-width:0}
+#toc .now{display:none;max-width:18rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body:not(.focus,.side) :is(#secPrev,#secNext){display:none}
+body.focus:not(.split) #toc .now{display:block}
+#pop.toc{display:block;width:min(28rem,calc(100vw - 1rem));max-height:min(75vh,40rem);overflow:auto;overscroll-behavior:contain;padding:.4rem}
+#pop.toc button{display:flex;gap:1rem;justify-content:space-between;width:100%;border:0;background:none;border-radius:4px;padding:.35rem .6rem;padding-left:calc(.6rem + var(--level)*1.2rem);text-align:left}
+#pop.toc button:hover{background:var(--sunk)}
+#pop.toc [aria-current=true]{background:var(--sunk);font-weight:700}
+#pop.toc :focus-visible{outline-offset:-2px}
 #findCount{font-size:.875rem;color:var(--soft);white-space:nowrap}
 .gap{flex:1}
 .stage{position:relative;flex:1;min-height:0}
@@ -285,6 +294,7 @@ table.meta .acts .text{margin-inline:.25rem}
  #grip::before{content:"";width:4px;height:3rem;border-radius:2px;background:var(--soft)}
  .text{padding-block:.35rem}
  .text:has(>.ic),a:not(.btn):has(>.ic){min-width:2.75rem;min-height:2.75rem}
+ #pop.toc button{min-height:2.75rem;align-items:center}
  .pg{padding:.3rem .7rem}
  .chip{padding:.45rem 1rem}
  .views a{padding:.7rem .9rem}

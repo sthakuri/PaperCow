@@ -18,6 +18,7 @@ import { explainView } from "./explain.js";
 import { noText, scanBar } from "./ocr.js";
 import { printDialog } from "./print.js";
 import { createPen } from "./pen.js";
+import { sectionIs, wireSections } from "./sections.js";
 import * as tabs from "./tabs.js";
 
 const $ = (id) => document.getElementById(id);
@@ -908,8 +909,9 @@ function activity(box) {
 }
 
 // ---- PDF ----
-const reader = await createReader(pdfjs, $, { cite: citePop, text: sendText, select: offerHighlight, mark: openMark, page: (div, n) => pen.draw(div, n), paint: (g, n, w, h) => pen.paint(g, n, w, h), place: tabs.setPlace });
+const reader = await createReader(pdfjs, $, { cite: citePop, text: sendText, select: offerHighlight, mark: openMark, page: (div, n) => pen.draw(div, n), paint: (g, n, w, h) => pen.paint(g, n, w, h), place: tabs.setPlace, section: sectionIs });
 const pen = createPen($, reader);
+wireSections(reader);
 
 async function sendText(pages) {
   // The built-in extractor found nothing; use the text the browser can see.

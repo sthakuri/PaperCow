@@ -24,6 +24,7 @@ const PATHS = {
   news: "M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2h-1M7.5 9h6M7.5 12.5h6M7.5 16h6",
   pulse: "M3 12h4l3-8 4 16 3-8h4",
   left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7", down: "M5 9l7 7 7-7",
+  up: "M5 15l7-7 7 7", contents: "M4 6h16M8 12h12M8 18h12M4 12h.01M4 18h.01",
   back: "M20 12H4M10 6l-6 6 6 6", go: "M4 12h16M14 6l6 6-6 6",
   zoomIn: LENS + "M10.5 7.5v6M7.5 10.5h6", zoomOut: LENS + "M7.5 10.5h6", search: LENS,
   fit: "M3 4v16M21 4v16M6.5 12h11M9.5 9l-3 3 3 3M14.5 9l3 3-3 3",

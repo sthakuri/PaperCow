@@ -78,6 +78,8 @@ Most buttons and tabs are icons. To see the name of one, point at it, reach it w
 
 **Reading mode.** Choose **Reading mode** above the PDF, or press F11, to see only the paper, on the whole screen. The page controls and the pen tools stay. Press Esc or F11, or choose **Leave reading mode**, to go back. Things that open in a side panel, such as Explain, also bring the panels back.
 
+**Go from section to section.** The arrows next to the page controls go to the previous and next section or subsection in reading mode, and Alt+↑ and Alt+↓ do so at any time. The button beside them says which section you are in; choose it for a list of all of them. Outside reading mode, only the list is shown. **Back to where I was** returns to where you left off.
+
 **Touch and pen.** On a touch screen such as a Microsoft Surface, buttons and lists are larger. On the page:
 
 - **Fingers:** drag to scroll, pinch to zoom. Hold a finger on a word to select it, and keep it down and drag to select more. Tap a highlight to open it. In a chart or the map, the first tap says what a dot is and the second opens it.
@@ -186,6 +188,7 @@ The number next to a panel's name is how much is in it; for Score it is the scor
 - **Following depends on OpenAlex.** A new paper shows up once OpenAlex lists it, usually days after it appears. Only papers dated within about the last year count as new, and at most 100 are looked at per check.
 - **A published version can be missed** when its title changed and neither arXiv nor Crossref links the two.
 - **Citations are only as good as the public record.** Check names, capitals and page numbers before you submit. Formatted styles are plain text, without italics.
+- **Sections come from the PDF's own outline.** Without one, PaperCow looks for headings by their numbers and type, so some can be missing or wrong. When it finds none, the section buttons are hidden.
 - **Highlights are kept by PaperCow, not written into the PDF.** Scans need their text recognized first.
 - **Drawings stay where you put them on the page.** If you replace the PDF with one laid out differently, highlights move with their words but drawings don't. Handwriting is not turned into text, and is not in the exported notes.
 - **Reviews take two screeners at most**, and each record counts as one report and one study.
@@ -228,6 +231,8 @@ src/sources/      one file per outside service
 web/              the interface (no build step, packed into the program)
 web/across.js     the library pages: search, compare, ask, map
 web/icons.js      the icons, and showing their names
+web/outline.js    finding the sections of a PDF
+web/sections.js   the list of sections, and going from one to the next
 web/pen.js        the pen and its tools, and selecting with a finger
 web/map.js        the map, in 3D
 web/tabs.js       tabs, the switcher, and two papers side by side

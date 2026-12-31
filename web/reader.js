@@ -1,4 +1,5 @@
 import { el, norm } from "./ui.js";
+import { flatten, headings, current } from "./outline.js";
 
 const V = new URL("./vendor/pdfjs/", import.meta.url).href;
 
@@ -47,6 +48,8 @@ export async function createReader(pdfjs, $, on) {
   function flush() { clearTimeout(noting); const h = !back && here(); if (h && key) on.place(key, h); }
   box.addEventListener("scroll", () => { clearTimeout(noting); noting = setTimeout(flush, 250); }, { passive: true });
   addEventListener("pagehide", flush);
+  let looking = 0;
+  box.addEventListener("scroll", () => { looking ||= requestAnimationFrame(() => { looking = 0; showSection(); }); }, { passive: true });
   function settle(p) {
     const page = viewer.getPageView(Math.min(p.page, doc.numPages) - 1)?.div;
     if (!page?.offsetHeight) return;
@@ -62,6 +65,9 @@ export async function createReader(pdfjs, $, on) {
     turn++;
     pending = null;
     $("back").hidden = true;
+    sections = [];
+    at = null;
+    showSection();
     $("find").value = $("findCount").textContent = "";
     viewer.setDocument(null);
     links.setDocument(null);
@@ -70,11 +76,11 @@ export async function createReader(pdfjs, $, on) {
     doc = task = null;
   }
 
-  /** `id` and `at` say which paper it is and where to go on reading. */
-  async function open(url, needText, style, words = {}, id = 0, at = null) {
+  /** `id` and `place` say which paper it is and where to go on reading. */
+  async function open(url, needText, style, words = {}, id = 0, place = null) {
     close();
     key = id;
-    back = at;
+    back = place;
     cites = style;
     const me = turn;
     task = pdfjs.getDocument({ url, ...SOURCES });
@@ -95,6 +101,7 @@ export async function createReader(pdfjs, $, on) {
     links.setDocument(d);
     $("pageMax").textContent = d.numPages;
     $("pageNo").value = 1;
+    findSections(d, me).catch(() => {}); // the paper can be read without them
     if (needText) {
       const pages = [];
       for (let i = 1; i <= d.numPages; i++) {
@@ -126,6 +133,66 @@ export async function createReader(pdfjs, $, on) {
     const at = box.scrollTop;
     $("back").hidden = false;
     $("back").onclick = () => { box.scrollTop = at; $("back").hidden = true; };
+  }
+
+  // ---- sections ----
+  /** In order: {title, level, page, x, y}, with y in page heights and x in page widths. `at` is the one last gone to, until the user scrolls. */
+  let sections = [], at = null;
+  async function findSections(d, me) {
+    const found = [], sizes = new Map();
+    const put = async (o, page, x, y) => {
+      if (!sizes.has(page)) sizes.set(page, (await d.getPage(page)).getViewport({ scale: 1 }));
+      const v = sizes.get(page), [px, py] = v.convertToViewportPoint(x ?? v.viewBox[0], y ?? v.viewBox[3]), part = (n) => Math.max(0, Math.min(1, n)) || 0;
+      found.push({ title: o.title, level: o.level, page, x: x == null ? 0 : part(px / v.width), y: y == null ? 0 : part(py / v.height) });
+    };
+    for (const o of flatten(await d.getOutline())) {
+      try {
+        const dest = typeof o.dest === "string" ? await d.getDestination(o.dest) : o.dest, kind = dest?.[1]?.name;
+        if (!dest) continue;
+        const page = (typeof dest[0] === "object" ? await d.getPageIndex(dest[0]) : dest[0]) + 1;
+        await put(o, page, kind === "XYZ" || kind === "FitR" ? dest[2] : null, kind === "XYZ" ? dest[3] : kind === "FitR" ? dest[5] : kind === "FitH" || kind === "FitBH" ? dest[2] : null);
+      } catch { /* an entry that leads nowhere */ }
+      if (me !== turn) return;
+    }
+    // Without an outline, or with one that only names the paper, look at the headings themselves.
+    if (found.length < 3) {
+      const pages = [];
+      for (let i = 1; i <= d.numPages; i++) {
+        pages.push((await (await d.getPage(i)).getTextContent()).items);
+        if (me !== turn) return;
+      }
+      const heads = headings(pages);
+      if (heads.length > found.length) { found.length = 0; for (const h of heads) await put(h, h.page, h.x, h.y); }
+    }
+    if (me !== turn) return;
+    sections = found.sort((a, b) => a.page - b.page);
+    showSection();
+  }
+  const EDGE = 8; // room left above a heading
+  const topOf = (s) => { const p = viewer.getPageView(s.page - 1)?.div; return p ? p.offsetTop + p.clientTop + s.y * p.clientHeight - EDGE : 0; };
+  function sectionNow() {
+    if (!sections.length || !viewer.pagesCount) return -1;
+    if (at && Math.abs(box.scrollTop - at.top) < 3) return at.i;
+    at = null;
+    return current(sections.map(topOf), box.scrollTop + 48);
+  }
+  function showSection() { on.section(sections, sectionNow()); }
+  function goSection(i, keep = true) {
+    const s = sections[i], page = s && viewer.pagesCount && viewer.getPageView(s.page - 1)?.div;
+    if (!page) return;
+    if (keep) remember();
+    box.scrollTop = topOf(s);
+    // Zoomed in, the heading may be in a column that is out of sight.
+    const x = page.offsetLeft + page.clientLeft + s.x * page.clientWidth;
+    if (x < box.scrollLeft || x > box.scrollLeft + 0.8 * box.clientWidth) box.scrollLeft = x - 24;
+    at = { i, top: box.scrollTop };
+    showSection();
+  }
+  /** One section on (1) or back (-1). Back goes to the start of this section first, unless already there. */
+  function stepSection(by) {
+    const now = sectionNow(), was = at;
+    if (by < 0 && !was && now >= 0 && box.scrollTop - topOf(sections[now]) > 48) return goSection(now);
+    goSection(now + by, !was); // "Back to where I was" is where the stepping began
   }
 
   /** Go to a page and highlight a passage on it. */
@@ -429,6 +496,6 @@ export async function createReader(pdfjs, $, on) {
   let sizing;
   new ResizeObserver(() => { clearTimeout(sizing); sizing = setTimeout(() => { if (doc && viewer.pagesCount && viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width"; }, 120); }).observe(box);
 
-  return { open, close, flush, jump, setMarks, markAt, selected, picture, sheet, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
+  return { open, close, flush, jump, goSection, stepSection, setMarks, markAt, selected, picture, sheet, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
     items: async (n) => { if (!doc) throw new Error("no PDF"); return (await (await doc.getPage(n)).getTextContent()).items; } };
 }

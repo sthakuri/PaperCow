@@ -16,7 +16,7 @@ For anything large, open a feature request first, so that we can agree on the ap
 1. Fork the repository and make a branch.
 2. Build and run it with `cargo run`. The README lists [what you need](README.md#start).
 3. Make the change, with a test where one makes sense.
-4. Run `cargo test`. If you changed `web/tables.js`, also run `node --test tests/tables.mjs`, which needs Node.js.
+4. Run `cargo test`. If you changed `web/tables.js` or `web/outline.js`, also run `node --test tests/tables.mjs tests/outline.mjs`, which needs Node.js.
 5. Open a pull request that says what changed, why, and how you checked it.
 
 ## How the code is arranged

@@ -33,6 +33,11 @@
       <button id="prev" class="btn" data-ic="left">Previous page</button>
       <label class="pageno"><span class="sr">Page</span><input id="pageNo" inputmode="numeric" value="1"> of <span id="pageMax">?</span></label>
       <button id="next" class="btn" data-ic="right">Next page</button>
+      <span id="sections" role="group" aria-label="Sections" hidden>
+        <button id="secPrev" class="btn" data-ic="up" data-tip="Previous section (Alt+↑)">Previous section</button>
+        <button id="secNext" class="btn" data-ic="down" data-tip="Next section (Alt+↓)">Next section</button>
+        <button id="toc" class="btn" data-ic="contents" data-tip="Go to a section" aria-haspopup="dialog">Sections</button>
+      </span>
       <button id="back" class="btn" data-ic="undo" hidden>Back to where I was</button>
       <span class="gap"></span>
       <label class="sr" for="find">Find in paper</label>
