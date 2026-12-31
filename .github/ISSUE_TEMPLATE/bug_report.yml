@@ -22,7 +22,7 @@ body:
     attributes:
       label: PaperCow version
       description: Run `papercow --version`, or give the name of the file you downloaded.
-      placeholder: 0.1.0
+      placeholder: 0.2.0
     validations:
       required: true
   - type: dropdown
