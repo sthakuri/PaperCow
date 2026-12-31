@@ -40,26 +40,49 @@
       <a class="btn solid" href="https://github.com/sthakuri/PaperCow/releases/download/v0.1.0/papercow-0.1.0-windows-x64.zip">Download for Windows</a>
       <a class="btn" href="#source">macOS and Linux</a>
     </p>
-    <p class="small">Version 0.1.0, 19 MB. Free and open source under the MIT license.</p>
+    <p class="small">Version 0.1.0, 19 MB. Free and open source under the MIT license. The pictures show the <a href="#new">newer version</a> in the source code.</p>
   </div>
   <picture class="shot">
     <source srcset="img/overview-dark.webp" media="(prefers-color-scheme:dark)">
-    <img src="img/overview-light.webp" width="1920" height="1200" alt="PaperCow with a paper open. On the left, a list of panels and a chart of the older papers it cites and the newer papers that cite it. On the right, the PDF." fetchpriority="high">
+    <img src="img/overview-light.webp" width="1920" height="1200" alt="PaperCow with three papers open in tabs. On the left, a column of icons for the panels and a chart of the older papers it cites and the newer papers that cite it. On the right, the PDF." fetchpriority="high">
   </picture>
 </section>
 
 <section id="features" class="features">
   <h2>What it does</h2>
+  <p id="new" class="fresh">Features marked <span class="new">New</span> are not in the 0.1.0 download yet. To use them now, <a href="#source">build PaperCow from the source</a>.</p>
+
+  <div class="part with">
+    <div>
+      <h3>Read</h3>
+      <ul>
+        <li><b>Open a paper</b> by DOI, arXiv ID, link or title, or add a PDF. PaperCow looks for a free copy.</li>
+        <li><b>Highlights and notes</b>, saved with the page and exported as Markdown.</li>
+        <li><b>Figures and tables</b> in one list. Save a table as CSV.</li>
+        <li><b>Abbreviations and symbols</b>, with the page that explains each one.</li>
+        <li><b>Text recognition for scans</b>, so that older papers can be searched and highlighted too.</li>
+        <li><b>Pen and touch.</b> <span class="new">New</span> Highlight, draw and erase with a pen such as the Surface Slim Pen. Scroll, zoom and select with your fingers.</li>
+        <li><b>Reading mode.</b> <span class="new">New</span> Press F11 to see only the paper, on the whole screen.</li>
+        <li><b>Printing.</b> <span class="new">New</span> With or without your highlights and drawings.</li>
+      </ul>
+    </div>
+    <picture class="shot">
+      <source srcset="img/pen-dark.webp" media="(prefers-color-scheme:dark)">
+      <img src="img/pen-light.webp" width="1230" height="1140" loading="lazy" alt="A paper in reading mode, with a yellow highlight, a red underline, and a bracket and question mark drawn in the margin. Above it are the pen’s tools, colors and line width.">
+    </picture>
+  </div>
 
   <div class="part">
-    <h3>Read</h3>
+    <h3>Switch</h3>
     <ul>
-      <li><b>Open a paper</b> by DOI, arXiv ID, link or title, or add a PDF. PaperCow looks for a free copy.</li>
-      <li><b>Highlights and notes</b>, saved with the page and exported as Markdown.</li>
-      <li><b>Figures and tables</b> in one list. Save a table as CSV.</li>
-      <li><b>Abbreviations and symbols</b>, with the page that explains each one.</li>
-      <li><b>Text recognition for scans</b>, so that older papers can be searched and highlighted too.</li>
+      <li><b>Tabs.</b> <span class="new">New</span> Keep several papers open. Each one remembers your page and zoom, and the tabs are still there after a restart.</li>
+      <li><b>Two papers side by side.</b> <span class="new">New</span> Each has its own page, zoom and search.</li>
+      <li><b>A quick switcher.</b> <span class="new">New</span> Press Ctrl+K and type a few letters to go to another paper, or paste a DOI to open a new one.</li>
     </ul>
+    <picture class="shot wide">
+      <source srcset="img/two-dark.webp" media="(prefers-color-scheme:dark)">
+      <img src="img/two-light.webp" width="1920" height="1200" loading="lazy" alt="Two papers side by side, below a row of three tabs. Each paper has its own page number, search box and zoom buttons.">
+    </picture>
   </div>
 
   <div class="part with">
@@ -74,7 +97,7 @@
     </div>
     <picture class="shot">
       <source srcset="img/checks-dark.webp" media="(prefers-color-scheme:dark)">
-      <img src="img/checks-light.webp" width="930" height="1050" loading="lazy" alt="The Checks panel, with a notice about a cited paper and ten test results whose p-values match.">
+      <img src="img/checks-light.webp" width="797" height="1055" loading="lazy" alt="The Checks panel, with a notice about a cited paper and ten test results whose p-values match.">
     </picture>
   </div>
 
@@ -105,7 +128,7 @@
       <ul>
         <li><b>Collections, tags and reading status.</b></li>
         <li><b>Search</b> the full text of every paper, and your notes.</li>
-        <li><b>A map of your library</b>: which papers cite each other, and what several of them cite that you don’t have yet.</li>
+        <li><b>A map of your library</b>: which papers cite each other, and what several of them cite that you don’t have yet. Drag to turn it in 3D. <span class="new">New</span></li>
         <li><b>Follow</b> a paper, an author or a topic, and hear when a preprint has been published.</li>
         <li><b>Zotero import</b>, from the app or the web library.</li>
         <li><b>Citations</b> as BibTeX, RIS, APA, MLA, IEEE or Vancouver, and a <code>.bib</code> file kept up to date for LaTeX.</li>
@@ -113,7 +136,7 @@
     </div>
     <picture class="shot">
       <source srcset="img/map-dark.webp" media="(prefers-color-scheme:dark)">
-      <img src="img/map-light.webp" width="1500" height="1114" loading="lazy" alt="A map of ten papers, with lines between those that cite each other and dotted circles for papers they often cite.">
+      <img src="img/map-light.webp" width="1440" height="880" loading="lazy" alt="A 3D map of ten papers, with lines between those that cite each other and dotted circles for papers they often cite.">
     </picture>
   </div>
 
