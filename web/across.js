@@ -2,7 +2,8 @@
 import { ic } from "./icons.js";
 import { say, openPaper, openAt, LABEL } from "./app.js";
 import { api, el, fill, plural, openKey, safeUrl, work } from "./ui.js";
-import { libraryMap, groupColor } from "./charts.js";
+import { groupColor } from "./charts.js";
+import { libraryMap } from "./map.js";
 import { markdown, events } from "./chat.js";
 import { scopeWords } from "./organize.js";
 
@@ -211,7 +212,7 @@ export async function mapView(box, scope) {
       d.unmapped > 0 ? ` ${plural(d.unmapped, "paper")} not matched to a record ${d.unmapped === 1 ? "is" : "are"} left out.` : ""),
     (warnings(d)),
     libraryMap(d, { open: (id) => { location.hash = "#paper=" + id; }, openMissing: (w) => openPaper(openKey(w)) }),
-    el("p", { class: "small soft" }, "Groups come from citations and shared references, and are named after the topic most of their papers share. Hover over a dot for its title, or click to open it."),
+    el("p", { class: "small soft" }, "Groups come from citations and shared references, and are named after the topic most of their papers share. Drag to turn the map; hold Shift, or use two fingers, to move it. Point at a dot for its title, or click to open it."),
     missing.length > 0 && el("section", { class: "sec" }, el("h2", {}, scope ? "Often cited by these papers, but not among them" : "Often cited by your papers, but not in your library"),
       el("p", { class: "small soft" }, "Papers that several of yours build on. They may be worth reading, or adding."),
       el("ul", { class: "works" }, missing.map((m) => {

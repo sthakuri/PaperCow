@@ -97,7 +97,7 @@ On the library page:
   - **Ask these papers** asks them one question together. Answers cite paper and page, like [P2, p. 5], and quotes are checked against the PDFs. Without an AI model you get the best-matching passages. Nothing is saved.
 - **Cite** (for ticked papers) and **Export citations** (for all of them) give BibTeX, RIS, APA, MLA, IEEE or Vancouver, to copy or save.
 - **Export notes** saves every highlight and note as one Markdown file.
-- **Map of your library** draws how your papers connect: who cites whom, groups of papers that build on the same work, and the papers several of yours cite that aren't in your library yet. The groups are also listed below the map.
+- **Map of your library** draws how your papers connect: who cites whom, groups of papers that build on the same work, and the papers several of yours cite that aren't in your library yet. The map is in 3D: drag to turn it, hold Shift and drag to move it, and zoom with the buttons, Ctrl and the mouse wheel, or a pinch. With two fingers you move and zoom at once. On the keyboard, the arrow keys turn it, and + and - zoom. The groups are also listed below the map.
 
 ### Following new work
 
@@ -223,6 +223,7 @@ web/              the interface (no build step, packed into the program)
 web/across.js     the library pages: search, compare, ask, map
 web/icons.js      the icons, and showing their names
 web/pen.js        the pen and its tools, and selecting with a finger
+web/map.js        the map, in 3D
 web/ocr.js        text recognition, run in the window with Tesseract
 web/tables.js     rows and columns of a table, from word positions
 web/figures.js, terms.js, explain.js, notes.js, cite.js, follow.js, review.js, meta.js, organize.js, backup.js, print.js  one per feature
