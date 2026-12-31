@@ -62,8 +62,6 @@ li::marker{color:var(--past)}
 .with .shot img{max-height:34rem;width:auto}
 .wide{grid-column:1/-1;margin-top:1.2rem}
 .wide img{width:100%}
-.new{display:inline-block;padding:0 .4em;border:1px solid currentColor;border-radius:4px;color:var(--past);font-size:.78em;font-weight:700;line-height:1.45}
-.features>.fresh{margin:-.8rem 0 1.6rem}
 .plot{background:#fff;padding:.5rem;width:100%}
 
 table{border-collapse:collapse;width:100%;margin-block:1.4rem}
