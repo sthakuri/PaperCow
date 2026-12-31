@@ -1,9 +1,11 @@
 // The pen on the PDF: select, highlight, draw and erase. Fingers scroll, zoom and, held down, select. The mouse works as before.
+import { ic } from "./icons.js";
 import { S, say, flash } from "./app.js";
 import { api, el, fill, svg } from "./ui.js";
 import { highlight, penColors, unhighlight } from "./notes.js";
 
 const TOOLS = { select: "Select text", highlight: "Highlight", draw: "Draw", erase: "Erase" };
+const FACES = { select: "select", highlight: "highlight", draw: "pencil", erase: "eraser" };
 const INKS = { black: "#1b2733", blue: "#1d5fd1", red: "#c8281e", green: "#1d7a3a" };
 const WIDTHS = { 2: "Thin", 3.5: "Medium", 7: "Thick" }; // thousandths of the page's width
 const RUB = 9, SLOP = 5; // in pixels: how far the eraser reaches, and how far a tap may wander
@@ -31,12 +33,12 @@ export function createPen($, reader) {
 
   // ---- the bar, shown once a pen has been seen ----
   function controls() {
-    fill(bar, Object.entries(TOOLS).map(([k, name]) => el("button", { class: "btn", "aria-pressed": String(k === tool), onclick: () => { tool = k; keep("penTool", k); controls(); } }, name)),
+    fill(bar, Object.entries(TOOLS).map(([k, name]) => el("button", { class: "btn", "aria-pressed": String(k === tool), onclick: () => { tool = k; keep("penTool", k); controls(); } }, ic(FACES[k], name))),
       tool === "highlight" && penColors(controls),
       tool === "draw" && [el("span", { class: "swatches", role: "group", "aria-label": "Pen color" }, Object.entries(INKS).map(([k, c]) =>
         el("button", { class: "swatch", style: "background:" + c, title: k, "aria-label": k, "aria-pressed": String(k === ink), onclick: () => { ink = k; keep("ink", k); controls(); } }))),
         el("select", { "aria-label": "Line width", onchange: (e) => { width = e.target.value; keep("inkWidth", width); } }, Object.entries(WIDTHS).map(([k, name]) => el("option", { value: k, selected: k === width }, name)))],
-      el("span", { class: "gap" }), el("button", { class: "btn", disabled: !past.length, onclick: undo }, "Undo"));
+      el("span", { class: "gap" }), el("button", { class: "btn", disabled: !past.length, onclick: undo }, ic("undo", "Undo")));
   }
   function seen(e) {
     if (e.pointerType !== "pen" || !bar.hidden) return;

@@ -1,4 +1,5 @@
 // Explaining or translating a passage selected in the PDF.
+import { ic } from "./icons.js";
 import { S, say, flash, go, readingMode } from "./app.js";
 import { api, el, fill, pageChip } from "./ui.js";
 import { drawAnswer, events } from "./chat.js";
@@ -26,7 +27,7 @@ export function explainView(box) {
   const run = (mode) => () => { if (lang.value.trim()) try { localStorage.lang = lang.value.trim(); } catch { /* private mode */ } n.mode = mode; n.lang = lang.value.trim(); ask(); };
   box.append(el("h2", {}, "The passage you selected"), el("blockquote", {}, quote.length > 700 ? quote.slice(0, 700) + "…" : quote),
     el("div", { class: "row small" }, pageChip(n.parts[0].page, n.parts[0].quote)),
-    el("div", { class: "row" }, el("button", { class: "btn", onclick: run("explain") }, "Explain"), el("button", { class: "btn", onclick: run("translate") }, "Translate into"),
+    el("div", { class: "row" }, el("button", { class: "btn", onclick: run("explain") }, ic("bulb", "Explain")), el("button", { class: "btn", onclick: run("translate") }, ic("globe", "Translate into")),
       lang, el("datalist", { id: "langs" }, LANGS.map((l) => el("option", { value: l })))),
     el("div", { class: "msg assistant", id: "answer", role: "status" }));
   draw();
@@ -44,8 +45,8 @@ function draw() {
   drawAnswer(out, { role: "assistant", text: n.text, meta: m });
   if (n.busy && !n.text) out.append(el("p", { class: "soft" }, n.mode === "translate" ? "Translating…" : "Reading…"));
   if (n.error) out.append(el("p", { class: "nof" }, n.error));
-  if (m && n.text) out.append(el("div", { class: "row" }, el("button", { class: "btn", onclick: (e) => keep(e.target) }, "Save as a note"),
-    el("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(n.text); flash("Copied"); } catch { say("Copying was blocked", true); } } }, "Copy")));
+  if (m && n.text) out.append(el("div", { class: "row" }, el("button", { class: "btn", onclick: (e) => keep(e.currentTarget) }, ic("noteAdd", "Save as a note")),
+    el("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(n.text); flash("Copied"); } catch { say("Copying was blocked", true); } } }, ic("copy", "Copy"))));
 }
 
 async function keep(b) {

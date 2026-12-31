@@ -1,4 +1,5 @@
 // Highlights and notes: the pop-ups over the PDF and the Notes panel.
+import { ic } from "./icons.js";
 import { S, say, go, counts, popAt, hidePop, markPages, picture } from "./app.js";
 import { api, el, fill, pageChip } from "./ui.js";
 import { citeDialog } from "./cite.js";
@@ -56,10 +57,10 @@ export function offerHighlight(parts, x, y) {
   };
   const copy = async () => { try { await navigator.clipboard.writeText(parts.map((p) => p.quote).join(" ")); hidePop(); } catch { say("Copying was blocked", true); } };
   const ask = (mode) => () => { const image = mode === "explain" ? picture() : ""; getSelection().removeAllRanges(); hidePop(); explain(parts, image, mode); };
-  const button = (label, onclick) => el("button", { class: "btn", onpointerdown: (e) => e.preventDefault(), onclick }, label);
+  const button = (icon, label, onclick) => el("button", { class: "btn", onpointerdown: (e) => e.preventDefault(), onclick }, ic(icon, label));
   popAt(x, y, "Highlight", "slim", swatches(null, save),
-    button("Add a note", async () => { const n = await save(lastColor); if (n) openMark(n, x, y, true); }), button("Copy", copy),
-    button("Explain", ask("explain")), button("Translate", ask("translate")));
+    button("noteAdd", "Add a note", async () => { const n = await save(lastColor); if (n) openMark(n, x, y, true); }), button("copy", "Copy", copy),
+    button("bulb", "Explain", ask("explain")), button("globe", "Translate", ask("translate")));
 }
 
 /** A highlight was clicked. `write` puts the cursor in the note, which on a touch screen also brings up the keyboard. */
@@ -77,7 +78,7 @@ function removeButton(n) {
     if (n.note && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Delete the note too?"; return; }
     hidePop();
     await change("/" + n.id, null, "DELETE");
-  } }, "Delete");
+  } }, ic("trash", "Delete"));
   return b;
 }
 
@@ -89,19 +90,19 @@ export function notesView(box) {
     return;
   }
   const t = el("textarea", { rows: 3, placeholder: "A note about the whole paper", "aria-label": "A note about the whole paper" });
-  const add = el("form", { class: "stack", onsubmit: async (e) => { e.preventDefault(); if (t.value.trim()) await change("", { note: t.value }); } }, t, el("div", { class: "row" }, el("button", { class: "btn" }, "Add note")));
+  const add = el("form", { class: "stack", onsubmit: async (e) => { e.preventDefault(); if (t.value.trim()) await change("", { note: t.value }); } }, t, el("div", { class: "row" }, el("button", { class: "btn" }, ic("plus", "Add note"))));
   const list = d.notes;
   box.append(el("h2", {}, "Notes"),
     el("p", { class: "small soft" }, "Select text in the PDF to highlight it or attach a note. Everything is saved on this computer."),
-    list.length > 0 && el("div", { class: "row" }, el("a", { class: "btn", href: `/api/papers/${id}/notes.md`, download: "" }, "Save as Markdown"),
-      el("button", { class: "text", onclick: () => citeDialog("Cite this paper", "ids=" + id) }, "Cite this paper")) || "", add,
+    list.length > 0 && el("div", { class: "row" }, el("a", { class: "btn", href: `/api/papers/${id}/notes.md`, download: "" }, ic("download", "Save as Markdown")),
+      el("button", { class: "text", onclick: () => citeDialog("Cite this paper", "ids=" + id) }, ic("quote", "Cite this paper"))) || "", add,
     list.length ? el("ul", { class: "notes" }, list.map(row)) : el("p", { class: "soft" }, "No highlights or notes yet."));
 }
 
 function row(n) {
   const li = el("li", { class: n.quote ? "hl-" + n.color : "" });
   const show = () => fill(li, n.quote && el("blockquote", {}, n.quote), n.note && el("p", { class: "noteText" }, n.note),
-    el("div", { class: "row small" }, n.page > 0 && pageChip(n.page, n.quote), el("button", { class: "text", onclick: edit }, n.note ? "Edit" : "Add a note"), removeButton(n)));
+    el("div", { class: "row small" }, n.page > 0 && pageChip(n.page, n.quote), el("button", { class: "text", onclick: edit }, ic(n.note ? "pencil" : "noteAdd", n.note ? "Edit" : "Add a note")), removeButton(n)));
   const edit = () => {
     const t = el("textarea", { rows: 4, value: n.note, "aria-label": "Your note" });
     fill(li, n.quote && el("blockquote", {}, n.quote), t, el("div", { class: "row" }, n.quote && swatches(n.color, (color) => change("/" + n.id, { color, note: t.value })),

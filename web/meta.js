@@ -1,4 +1,5 @@
 // Meta-analysis inside a systematic review: the numbers of each study, the pooled result and its plots.
+import { ic } from "./icons.js";
 import { say, flash, openPaper } from "./app.js";
 import { api, el, fill, openKey, plural } from "./ui.js";
 
@@ -102,8 +103,8 @@ export async function metaView(body, review, sub, here) {
           cell(0, r.label, (n) => { r.label = n.value; }, { class: "lab", "aria-label": `Name of study ${i + 1}`, placeholder: "Smith 2020" }),
           cell(1, r.subgroup, (n) => { r.subgroup = n.value; }, { class: "sub", list: "subs", "aria-label": "Subgroup of " + who, placeholder: "–" }),
           m.fields.map(([k, label, g], c) => cell(c + 2, r.v[k], (n) => { const x = number(n.value); n.toggleAttribute("aria-invalid", x === null); if (x == null) delete r.v[k]; else r.v[k] = x; }, { class: "n", inputmode: "decimal", "aria-label": `${label}${g ? `, group ${g}` : ""}, ${who}` })),
-          effect, weight, el("td", { class: "acts" }, work && el("button", { class: "text small", title: work.title, onclick: () => openPaper(openKey(work)) }, "Open"),
-            el("button", { class: "text small", "aria-label": "Remove " + who, title: "Remove from this table", onclick: () => remove(i) }, "×")));
+          effect, weight, el("td", { class: "acts" }, work && el("button", { class: "text small", "data-tip": "Open: " + work.title, onclick: () => openPaper(openKey(work)) }, ic("go", "Open")),
+            el("button", { class: "text small", "aria-label": "Remove " + who, onclick: () => remove(i) }, ic("close", "Remove from this table"))));
         return { tr, below, effect, weight, remark };
       });
       fill(table, el("table", { class: "meta" }, el("thead", {}, top, el("tr", {}, ["Use", "Study", "Subgroup", ...m.fields.map((f) => f[1]), "Effect (95% CI)", "Weight", ""].map((h) => el("th", { scope: "col" }, h)))),
@@ -116,7 +117,7 @@ export async function metaView(body, review, sub, here) {
       const [gone] = a.rows.splice(i, 1);
       drawTable();
       save(0);
-      if (Object.keys(gone.v).length) { say(`Removed ${gone.label || "the study"}.`); const s = document.getElementById("status"); s.append(el("button", { class: "btn", onclick: () => { say(""); a.rows.splice(i, 0, gone); if (here()) drawTable(); save(0); } }, "Undo")); }
+      if (Object.keys(gone.v).length) { say(`Removed ${gone.label || "the study"}.`); const s = document.getElementById("status"); s.append(el("button", { class: "btn", onclick: () => { say(""); a.rows.splice(i, 0, gone); if (here()) drawTable(); save(0); } }, ic("undo", "Undo"))); }
     }
     /** Cells copied from a spreadsheet fill the table from here to the right and down. */
     function paste(row, col, t, keys) {
@@ -152,7 +153,7 @@ export async function metaView(body, review, sub, here) {
       fill(alerts, missing.length > 0 && el("p", { class: "warn" }, `${missing.length === 1 ? "One included study isn’t" : `${missing.length} included studies aren’t`} in this table. `, el("button", { class: "text", onclick: () => { missing.forEach(add); drawTable(); save(0); } }, missing.length === 1 ? "Add it" : "Add them")),
         v.gone.length > 0 && el("p", { class: "warn" }, `No longer included in the review: ${v.gone.join("; ")}. Remove ${v.gone.length === 1 ? "it" : "them"} here too, or untick “Use”.`));
       if (!r.pool) return fill(out, el("p", { class: "soft" }, "Fill in the numbers of the studies to see the result."));
-      const src = (f) => `/api${url}/${f}?t=${Date.now()}`, get = (f, t) => el("a", { class: "btn", href: `/api${url}/${f}${f.endsWith("svg") ? "?save=1" : ""}`, download: "" }, t);
+      const src = (f) => `/api${url}/${f}?t=${Date.now()}`, get = (f, t) => el("a", { class: "btn", href: `/api${url}/${f}${f.endsWith("svg") ? "?save=1" : ""}`, download: "" }, ic("download", t));
       const line = (g) => el("tr", {}, el("th", { scope: "row" }, g.name), el("td", {}, g.k), el("td", {}, g.text), el("td", {}, g.k > 1 ? g.p : "–"), el("td", {}, g.k > 1 ? `${g.i2.toFixed(0)}%` : "–"));
       const head = (...h) => el("thead", {}, el("tr", {}, h.map((x) => el("th", { scope: "col" }, x))));
       const many = r.pool.k > 1;
@@ -174,7 +175,7 @@ export async function metaView(body, review, sub, here) {
           el("p", {}, r.egger ? `Egger’s test: ${r.egger}.` : "Egger’s test needs at least ten studies."),
           r.egger && ["OR", "RR", "RD", "SMD", "PR"].includes(a.measure) && el("p", { class: "small soft" }, "For this kind of result, the test can raise a false alarm, because the effect and its standard error are related."),
           kept("funnel.svg", "Funnel plot of effect against standard error"), el("div", { class: "row" }, get("funnel.svg", "Save funnel plot (SVG)"))),
-        r.report && el("section", { class: "sec" }, el("h3", {}, "For your paper"), el("blockquote", {}, r.report), el("div", { class: "row" }, el("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(r.report); flash("Copied"); } catch { say("Copying was blocked", true); } } }, "Copy")),
+        r.report && el("section", { class: "sec" }, el("h3", {}, "For your paper"), el("blockquote", {}, r.report), el("div", { class: "row" }, el("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(r.report); flash("Copied"); } catch { say("Copying was blocked", true); } } }, ic("copy", "Copy"))),
           el("p", { class: "small soft" }, "Whether these studies are similar enough to pool is your judgement; the numbers can’t tell you.")));
     }
 
@@ -184,8 +185,8 @@ export async function metaView(body, review, sub, here) {
         el("div", { class: "end" }, el("button", { class: "btn", onclick: () => d.close() }, "Cancel"), el("button", { class: "solid", onclick: async () => { d.close(); clearTimeout(timer); last++; try { await api(url, null, "DELETE"); location.hash = home; } catch (e) { say(e.message, true); } } }, "Delete")));
       d.showModal();
     };
-    fill(body, el("div", { class: "row" }, el("a", { href: home }, "All meta-analyses"), state, el("button", { class: "text", onclick: ask }, "Delete")), setup, alerts, table,
-      el("div", { class: "row" }, el("button", { class: "btn", onclick: () => { add({}); drawTable(); rows.at(-1).tr.querySelector(".lab").focus(); save(0); } }, "Add a study"), el("span", { class: "small soft" }, "You can paste several cells at once from a spreadsheet.")), out);
+    fill(body, el("div", { class: "row" }, el("a", { href: home }, "All meta-analyses"), state, el("button", { class: "text", onclick: ask }, ic("trash", "Delete"))), setup, alerts, table,
+      el("div", { class: "row" }, el("button", { class: "btn", onclick: () => { add({}); drawTable(); rows.at(-1).tr.querySelector(".lab").focus(); save(0); } }, ic("plus", "Add a study")), el("span", { class: "small soft" }, "You can paste several cells at once from a spreadsheet.")), out);
     drawSetup();
     drawTable();
   }

@@ -37,6 +37,14 @@ label.btn{cursor:pointer;margin-left:auto}
 #status.bad{background:var(--badbg);color:var(--bad)}
 #status .btn{margin-left:.8rem;padding:.1rem .6rem;color:var(--ink)}
 
+/* Icons in place of words. The words are still there for screen readers. */
+.ic{width:1.35rem;height:1.35rem;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+:is(button,a,label):has(>.ic){position:relative;display:inline-flex;align-items:center;justify-content:center;gap:.35rem}
+:is(.btn,.solid):has(>.ic){padding:.35rem .6rem}
+.text:has(>.ic),a:not(.btn):has(>.ic){text-decoration:none;padding:.3rem;border-radius:4px;min-width:2rem;min-height:2rem}
+.text:has(>.ic):hover,a:not(.btn):has(>.ic):hover{background:var(--sunk)}
+.btn[aria-pressed=true]{background:var(--solid);color:var(--solidink);border-color:var(--solid)}
+
 #library{overflow:auto;padding:2.5rem 1rem 4rem;flex:1}
 #library>*{max-width:60rem;margin-inline:auto}
 #library .sub{margin-top:.3rem}
@@ -48,12 +56,13 @@ label.btn{cursor:pointer;margin-left:auto}
 .shelf .t:hover{text-decoration:underline}
 .start{margin-top:1.5rem;display:grid;gap:.5rem;justify-items:start}
 
-#desk{flex:1;min-height:0;display:grid;grid-template-columns:9.8rem var(--pw,29rem) 7px minmax(0,1fr)}
+#desk{flex:1;min-height:0;display:grid;grid-template-columns:4.2rem var(--pw,29rem) 7px minmax(0,1fr)}
 #rail{display:flex;flex-direction:column;padding:.6rem 0;background:var(--sunk);overflow:auto}
-#rail button{border:0;background:none;text-align:left;padding:.42rem .9rem;border-left:4px solid transparent}
+#rail button{border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:.1rem;flex:none;padding:.5rem 4px .5rem 0;border-left:4px solid transparent}
 #rail button:hover{background:var(--sheet)}
 #rail button[aria-current=true]{background:var(--sheet);border-left-color:var(--ink);font-weight:700}
-#rail .n{color:var(--soft);font-weight:400;font-size:.9em;font-variant-numeric:tabular-nums}
+#rail .n{color:var(--soft);font-weight:400;font-size:.8rem;line-height:1.1;font-variant-numeric:tabular-nums}
+#rail .n:empty{display:none}
 #rail .paperTab{display:none}
 #panel{background:var(--sheet);overflow:auto;padding:1.1rem 1.25rem 3rem;outline:0;container-type:inline-size}
 #panel>*+*{margin-top:1rem}
@@ -74,7 +83,6 @@ label.btn{cursor:pointer;margin-left:auto}
 #viewerBox.pen{touch-action:none}
 .inkLayer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5}
 .inkLayer polyline{fill:none;stroke-linecap:round;stroke-linejoin:round}
-#penBar .btn[aria-pressed=true]{background:var(--solid);color:var(--solidink);border-color:var(--solid)}
 #penBar .swatches{margin-inline:.5rem}
 #noPdf{position:absolute;inset:0;background:var(--desk);display:grid;place-content:center;padding:2rem;gap:.8rem;justify-items:start}
 #noPdf p{max-width:32rem}
@@ -218,6 +226,8 @@ a.btn{color:inherit;text-decoration:none;display:inline-block}
 .views a{padding:.45rem .8rem;text-decoration:none;color:var(--ink);border-bottom:3px solid transparent}
 .views a:hover{background:var(--sheet)}
 .views a[aria-current]{border-color:var(--ink);font-weight:700}
+.views a:has(>.ic){padding:.45rem .8rem;border-radius:0}
+.views .n{color:var(--soft);font-weight:400;font-variant-numeric:tabular-nums}
 .stage-body{padding-top:1rem}
 .stage-body>*+*{margin-top:1rem}
 .metaset{display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:.8rem 1.2rem;margin-top:1rem;align-items:start}
@@ -267,10 +277,11 @@ table.meta .acts .text{margin-inline:.25rem}
  a.btn,label.btn{display:inline-flex;align-items:center}
  #rail button{padding-block:.62rem}
  #rail{overscroll-behavior:contain}
- #desk{grid-template-columns:9.8rem var(--pw,29rem) 18px minmax(0,1fr)}
+ #desk{grid-template-columns:4.2rem var(--pw,29rem) 18px minmax(0,1fr)}
  #grip{display:grid;place-content:center}
  #grip::before{content:"";width:4px;height:3rem;border-radius:2px;background:var(--soft)}
  .text{padding-block:.35rem}
+ .text:has(>.ic),a:not(.btn):has(>.ic){min-width:2.75rem;min-height:2.75rem}
  .pg{padding:.3rem .7rem}
  .chip{padding:.45rem 1rem}
  .views a{padding:.7rem .9rem}
@@ -287,9 +298,9 @@ table.meta .acts .text{margin-inline:.25rem}
  .top{flex-wrap:wrap}.top form{order:5;flex-basis:100%;max-width:none}
  #desk{display:flex;flex-direction:column}
  #rail{flex-direction:row;flex:none;padding:0}
- #rail button{border-left:0;border-bottom:3px solid transparent;white-space:nowrap}
+ #rail button{flex:1 0 auto;flex-direction:row;justify-content:center;gap:.3rem;min-width:3rem;min-height:2.75rem;padding:.4rem .5rem;border-left:0;border-bottom:3px solid transparent}
  #rail button[aria-current=true]{border-bottom-color:var(--ink)}
- #rail .paperTab{display:block}
+ #rail .paperTab{display:flex}
  #grip{display:none}
  #rail{scrollbar-width:thin}
  #panel,#reader{flex:1;min-height:0}

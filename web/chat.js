@@ -1,3 +1,4 @@
+import { ic } from "./icons.js";
 import { S, say, go } from "./app.js";
 import { api, el, fill, pageChip, plural } from "./ui.js";
 import { scanBar } from "./ocr.js";
@@ -7,8 +8,8 @@ const IDEAS = ["What problem does this paper solve, and how?", "How were the exp
 export async function renderChat(box) {
   const id = S.id;
   const log = el("div", { class: "log" }), input = el("textarea", { rows: 1, placeholder: "Ask about this paper", "aria-label": "Your question" });
-  const send = el("button", { class: "solid" }, "Ask"), note = el("p", { class: "small soft" });
-  const clear = el("button", { class: "text small", hidden: true, onclick: async () => { try { await api(`/papers/${id}/chat`, null, "DELETE"); go("chat"); } catch (e) { say(e.message, true); } } }, "Clear chat");
+  const send = el("button", { class: "solid" }, ic("send", "Ask")), note = el("p", { class: "small soft" });
+  const clear = el("button", { class: "text small", hidden: true, onclick: async () => { try { await api(`/papers/${id}/chat`, null, "DELETE"); go("chat"); } catch (e) { say(e.message, true); } } }, ic("trash", "Clear chat"));
   const form = el("form", { class: "ask" }, input, send);
   box.append(el("div", { class: "chat" }, el("div", { class: "row" }, el("h2", {}, "Chat with the paper"), clear), note, log, form));
   let d;

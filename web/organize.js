@@ -1,4 +1,5 @@
 // Sorting the library: collections, tags and reading status.
+import { ic } from "./icons.js";
 import { say } from "./app.js";
 import { api, el, fill, plural } from "./ui.js";
 import { citeDialog } from "./cite.js";
@@ -34,11 +35,11 @@ export function filterBar(d, redraw) {
   const open = d.collections.find((c) => String(c.id) === view.collection);
   return el("div", { class: "filters" },
     el("div", { class: "row", role: "group", "aria-label": "Collections" }, chip("", `All (${d.papers.length})`), d.collections.map((c) => chip(String(c.id), `${c.name} (${c.count})`)),
-      el("button", { class: "text small", onclick: () => nameDialog("New collection", "", async (name) => { const r = await api("/collections", { name }); view.collection = String(r.id); redraw(); }) }, "New collection"),
+      el("button", { class: "text small", onclick: () => nameDialog("New collection", "", async (name) => { const r = await api("/collections", { name }); view.collection = String(r.id); redraw(); }) }, ic("folderAdd", "New collection")),
       el("span", { class: "gap" }), tags.length > 0 && pick("tag", "Any tag", tags.map((t) => [t, t])), pick("status", "Any status", Object.entries(STATUS))),
-    open && el("div", { class: "row small" }, el("button", { class: "text", onclick: () => nameDialog("Rename collection", open.name, async (name) => { await api("/collections/" + open.id, { name }); redraw(); }) }, "Rename"),
+    open && el("div", { class: "row small" }, el("button", { class: "text", onclick: () => nameDialog("Rename collection", open.name, async (name) => { await api("/collections/" + open.id, { name }); redraw(); }) }, ic("pencil", "Rename")),
       el("button", { class: "text", onclick: () => bibDialog(open, redraw) }, open.bib_file ? "Change its .bib file" : "Keep a .bib file"),
-      el("button", { class: "text", onclick: () => removeDialog(open, redraw) }, "Delete collection"), open.bib_file && el("span", { class: "soft" }, `Kept in ${open.bib_file}`)));
+      el("button", { class: "text", onclick: () => removeDialog(open, redraw) }, ic("trash", "Delete collection")), open.bib_file && el("span", { class: "soft" }, `Kept in ${open.bib_file}`)));
 }
 
 function nameDialog(title, value, save) {

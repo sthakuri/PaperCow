@@ -62,6 +62,8 @@ Tags you gave a paper in Zotero come with it. **Sync now** also adds tags you ha
 
 PaperCow only reads from Zotero; it never changes your Zotero library. Items it cannot find are listed after the sync and tried again next time. A paper you remove from PaperCow is not brought back by **Sync now**. **Import everything again** brings back all the papers of the linked collection that are missing from your library, including those you removed, for example after clearing it. Their old notes and chats don't come back.
 
+Most buttons and tabs are icons. To see the name of one, point at it, reach it with the Tab key, or hold a finger on it. The names are the ones used on this page.
+
 ## Reading a paper
 
 **Print.** Choose **Print** above the PDF, or press Ctrl+P. Print all pages, the one you are on, or some of them, with or without your highlights and drawings. Pages are sent to the printer as pictures, so text in a PDF saved this way can't be selected; for that, use the original file.
@@ -219,6 +221,7 @@ src/llm.rs        Claude and OpenAI-style models
 src/sources/      one file per outside service
 web/              the interface (no build step, packed into the program)
 web/across.js     the library pages: search, compare, ask, map
+web/icons.js      the icons, and showing their names
 web/pen.js        the pen and its tools, and selecting with a finger
 web/ocr.js        text recognition, run in the window with Tesseract
 web/tables.js     rows and columns of a table, from word positions

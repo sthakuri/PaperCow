@@ -54,9 +54,13 @@ export function work(w, { open, pick, author, ref } = {}) {
     safeUrl(w.landing) && el("span", { class: "small" }, el("a", { href: w.landing, target: "_blank", rel: "noopener noreferrer" }, w.doi ? "DOI page" : "Website"), safeUrl(w.pdf_urls?.[0]) && [", ", el("a", { href: w.pdf_urls[0], target: "_blank", rel: "noopener noreferrer" }, "free PDF")]));
 }
 
+const box = document.getElementById("tip");
 export function tip(e, text) {
-  const t = document.getElementById("tip");
-  if (!text) { t.hidden = true; return; }
+  if (!text) { box.hidden = true; return; }
+  const t = box;
+  // An open dialog covers everything outside it.
+  const home = document.querySelector("dialog[open]") || document.body;
+  if (t.parentNode !== home) home.append(t);
   t.textContent = text;
   t.hidden = false;
   t.style.left = Math.min(e.clientX + 12, innerWidth - t.offsetWidth - 8) + "px";

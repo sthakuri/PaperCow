@@ -1,4 +1,5 @@
 // The Figures panel: every figure and table with its caption, and tables as CSV.
+import { ic } from "./icons.js";
 import { S, say, flash, load, itemsOf } from "./app.js";
 import { el, fill, pageChip, plural } from "./ui.js";
 import { readTable, csv } from "./tables.js";
@@ -15,7 +16,7 @@ export function figuresView(box) {
       const mine = items.filter((i) => i.kind === k);
       if (mine.length) box.append(el("section", { class: "sec" }, el("h3", {}, `${t} (${mine.length})`), el("ul", { class: "points" }, mine.map((i) => el("li", {},
         el("div", {}, el("strong", {}, i.label), " ", pageChip(i.page, i.quote)), i.caption && el("div", { class: "small" }, i.caption),
-        k === "table" && el("div", {}, el("button", { class: "text small", onclick: () => tableDialog(i) }, "Get as CSV")))))));
+        k === "table" && el("div", {}, el("button", { class: "text small", onclick: () => tableDialog(i) }, ic("table", "Get as CSV"))))))));
     }
   });
 }

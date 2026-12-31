@@ -1,11 +1,12 @@
 // Working across the library: search, compare, ask several papers, and the map.
+import { ic } from "./icons.js";
 import { say, openPaper, openAt, LABEL } from "./app.js";
 import { api, el, fill, plural, openKey, safeUrl, work } from "./ui.js";
 import { libraryMap, groupColor } from "./charts.js";
 import { markdown, events } from "./chat.js";
 import { scopeWords } from "./organize.js";
 
-const back = () => el("button", { class: "text", onclick: () => { location.hash = ""; } }, "Back to your library");
+const back = () => el("button", { class: "text", onclick: () => { location.hash = ""; } }, ic("back", "Back to your library"));
 const paperLink = (id, title) => el("a", { class: "t", href: "#paper=" + id }, title || "Untitled");
 const byline = (w) => [w.authors.length > 3 ? `${w.authors[0]} and ${w.authors.length - 1} others` : w.authors.join(", "), w.venue, w.year].filter(Boolean).join(", ");
 const goChip = (id, page, quote, label) => el("button", { class: "pg", title: "Open the paper at this page", onclick: () => openAt(id, page, quote) }, label || `p. ${page}`);
@@ -30,7 +31,7 @@ export async function searchView(box, q, scope) {
   const out = el("div");
   fill(box, back(), el("h1", {}, "Search your library"), scope && el("p", { class: "soft" }, `Only in ${scopeWords(scope)}. `, el("button", { class: "text", onclick: () => { location.hash = "#search=" + encodeURIComponent(input.value.trim() || q); } }, "Search everything")),
     el("form", { class: "row find", onsubmit: (e) => { e.preventDefault(); const v = input.value.trim(); if (v) location.hash = "#search=" + encodeURIComponent(v) + more; } },
-      input, el("button", { class: "solid" }, "Search")), out);
+      input, el("button", { class: "solid" }, ic("search", "Search"))), out);
   input.focus();
   if (!q) return fill(out, el("p", { class: "soft" }, "Searches the full text of every paper with a PDF, the titles, authors and abstracts of all of them, and your notes."));
   fill(out, el("p", { class: "soft", role: "status" }, "Searching…"));
@@ -88,12 +89,12 @@ export async function compareView(box, ids) {
   const copy = el("button", { class: "btn", onclick: async () => {
     const md = asMarkdown(d);
     try { await navigator.clipboard.writeText(md); say("Table copied as Markdown"); setTimeout(() => say(""), 3000); } catch { say("Copying was blocked by the browser", true); }
-  } }, "Copy as Markdown");
+  } }, ic("copy", "Copy as Markdown"));
   fill(box, back(), el("h1", {}, "Compare papers"),
     el("p", { class: "soft" }, rules.length && !s.ai_ready
       ? "Points marked “Picked by rules” are sentences chosen by simple patterns, so some are off. An AI model in Settings reads each paper properly."
       : "Each point links to the page it comes from."),
-    el("div", { class: "row" }, readAll, el("button", { class: "btn", onclick: () => { location.hash = "#ask=" + ids; } }, "Ask these papers a question"), copy),
+    el("div", { class: "row" }, readAll, el("button", { class: "btn", onclick: () => { location.hash = "#ask=" + ids; } }, ic("chat", "Ask these papers a question")), copy),
     status, el("div", { class: "tbl" }, table));
 }
 
@@ -125,7 +126,7 @@ export async function askView(box, ids) {
   };
   const log = el("div", { class: "log" });
   const input = el("textarea", { rows: 2, placeholder: "Ask a question of all of them", "aria-label": "Your question" });
-  const send = el("button", { class: "solid" }, "Ask");
+  const send = el("button", { class: "solid" }, ic("send", "Ask"));
   const form = el("form", { class: "ask" }, input, send);
   const ideas = ["How do their methods differ?", "Which datasets or benchmarks does each use?", "Where do their results agree, and where do they disagree?", "What limitations do they share?"];
   fill(box, back(), el("h1", {}, "Ask these papers"),

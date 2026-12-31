@@ -1,5 +1,6 @@
 import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
 import { el, fill, svg, api, work, openKey, year, tip, norm, plural, pageChip, safeUrl, STANCE } from "./ui.js";
+import { ic } from "./icons.js";
 import { createReader } from "./reader.js";
 import { lineage, bars } from "./charts.js";
 import { renderChat, events } from "./chat.js";
@@ -22,9 +23,9 @@ const $ = (id) => document.getElementById(id);
 export const S = { id: 0, paper: null, watch: null, preprint: false, notes: [], tab: "overview", data: {} };
 
 const TABS = [
-  ["paper", "Paper"], ["overview", "Overview"], ["notes", "Notes"], ["chat", "Chat"], ["figures", "Figures"], ["terms", "Terms"], ["method", "Method"], ["score", "Score"], ["checks", "Checks"],
-  ["references", "References"], ["citations", "Cited by"], ["similar", "Similar"], ["people", "People"],
-  ["timeline", "Timeline"], ["news", "News"], ["activity", "Current work"],
+  ["paper", "Paper", "paper"], ["overview", "Overview", "info"], ["notes", "Notes", "note"], ["chat", "Chat", "chat"], ["figures", "Figures", "figure"], ["terms", "Terms", "book"], ["method", "Method", "flask"], ["score", "Score", "gauge"], ["checks", "Checks", "shield"],
+  ["references", "References", "list"], ["citations", "Cited by", "incoming"], ["similar", "Similar", "overlap"], ["people", "People", "people"],
+  ["timeline", "Timeline", "clock"], ["news", "News", "news"], ["activity", "Current work", "pulse"],
 ];
 
 // ---- status line ----
@@ -34,7 +35,7 @@ export function say(text, bad = false) {
   const s = $("status");
   s.className = bad ? "bad" : "";
   if (!text) return fill(s);
-  fill(s, text, bad && el("button", { class: "btn", onclick: () => say("") }, "Dismiss"));
+  fill(s, text, bad && el("button", { class: "btn", onclick: () => say("") }, ic("close", "Dismiss")));
 }
 export const flash = (t) => { say(t); statusTimer = setTimeout(() => say(""), 3500); };
 
@@ -173,21 +174,21 @@ async function library() {
     all.indeterminate = n > 0 && n < shown.length;
     bar.hidden = !n;
     fill(bar, el("span", {}, `${plural(n, "paper")} chosen`),
-      el("button", { class: "solid", disabled: n < 2 || n > 8, title: n < 2 ? "Choose at least two" : null, onclick: () => { location.hash = "#compare=" + ids; } }, "Compare"),
-      el("button", { class: "btn", disabled: n > 8, onclick: () => { location.hash = "#ask=" + ids; } }, n === 1 ? "Ask this paper" : "Ask these papers"),
-      el("button", { class: "text", onclick: () => tickAll(false) }, "Clear selection"),
-      el("button", { class: "btn", onclick: () => moveDialog([...sel], () => { sel.clear(); library(); }) }, "Move to collection"),
-      el("button", { class: "btn", onclick: () => organize([...sel], () => { sel.clear(); library(); }) }, "Organize"),
-      el("button", { class: "btn", onclick: () => citeDialog(n === 1 ? "Cite this paper" : `Cite ${n} papers`, "ids=" + ids) }, "Cite"),
-      el("button", { class: "btn", onclick: () => confirmRemove(papers.filter((p) => sel.has(p.id))) }, "Remove"),
+      el("button", { class: "solid", disabled: n < 2 || n > 8, title: n < 2 ? "Choose at least two" : null, onclick: () => { location.hash = "#compare=" + ids; } }, ic("columns", "Compare")),
+      el("button", { class: "btn", disabled: n > 8, onclick: () => { location.hash = "#ask=" + ids; } }, ic("chat", n === 1 ? "Ask this paper" : "Ask these papers")),
+      el("button", { class: "text", onclick: () => tickAll(false) }, ic("close", "Clear selection")),
+      el("button", { class: "btn", onclick: () => moveDialog([...sel], () => { sel.clear(); library(); }) }, ic("folder", "Move to collection")),
+      el("button", { class: "btn", onclick: () => organize([...sel], () => { sel.clear(); library(); }) }, ic("tag", "Organize")),
+      el("button", { class: "btn", onclick: () => citeDialog(n === 1 ? "Cite this paper" : `Cite ${n} papers`, "ids=" + ids) }, ic("quote", "Cite")),
+      el("button", { class: "btn", onclick: () => confirmRemove(papers.filter((p) => sel.has(p.id))) }, ic("trash", "Remove")),
       n > 8 && el("span", { class: "small soft" }, "Compare and Ask take at most 8."));
   };
   fill(box, el("h1", {}, "Your library"), el("p", { class: "sub soft" }, `${plural(papers.length, "paper")}, newest first`), zoteroBar(), updatesBar(),
     el("div", { class: "row tools" },
-      el("form", { class: "row find", role: "search", onsubmit: (e) => { e.preventDefault(); const v = q.value.trim(); if (v) location.hash = "#search=" + encodeURIComponent(v) + more; } }, q, el("button", { class: "btn" }, "Search")),
-      el("button", { class: "btn", onclick: () => { location.hash = "#map" + (part && "=" + part); } }, part ? "Map of these papers" : "Map of your library")),
-    el("div", { class: "row links" }, el("a", { href: "#following" }, "Following"), el("a", { href: "#reviews" }, "Systematic reviews"),
-      el("button", { class: "text", onclick: () => part ? citeDialog("Cite these papers", part) : citeDialog("Cite your whole library", "") }, "Export citations"), el("a", { href: "/api/notes.md", download: "", onclick: saveNotes }, "Export notes")),
+      el("form", { class: "row find", role: "search", onsubmit: (e) => { e.preventDefault(); const v = q.value.trim(); if (v) location.hash = "#search=" + encodeURIComponent(v) + more; } }, q, el("button", { class: "btn" }, ic("search", "Search"))),
+      el("button", { class: "btn", onclick: () => { location.hash = "#map" + (part && "=" + part); } }, ic("map", part ? "Map of these papers" : "Map of your library"))),
+    el("div", { class: "row links" }, el("a", { href: "#following" }, ic("bell", "Following")), el("a", { href: "#reviews" }, ic("clipboard", "Systematic reviews")),
+      el("button", { class: "text", onclick: () => part ? citeDialog("Cite these papers", part) : citeDialog("Cite your whole library", "") }, ic("quote", "Export citations")), el("a", { href: "/api/notes.md", download: "", onclick: saveNotes }, ic("download", "Export notes"))),
     el("p", { class: "small soft" }, "Tick papers to compare them side by side, ask them a question together, sort them into collections, or remove them."),
     filters, bar,
     !shown.length && el("p", { class: "none" }, view.collection && !view.tag && !view.status ? "This collection is empty. Under All, tick papers and choose Move to collection or Organize to add them." : "No papers match."),
@@ -198,7 +199,7 @@ async function library() {
       el("span", { class: "yr" }, p.work.year || "n.d."),
       el("div", {}, el("a", { class: "t", href: "#paper=" + p.id }, p.work.title || "Untitled"),
         el("div", { class: "small soft" }, [names(p.work.authors), p.work.venue, !p.has_pdf && "no PDF yet", !p.matched && "not matched to a record"].filter(Boolean).join(", ")), chips(of(p), !view.collection)),
-      el("button", { class: "btn", "aria-label": "Remove " + p.work.title, onclick: () => confirmRemove([p]) }, "Remove")))));
+      el("button", { class: "btn", "aria-label": "Remove " + p.work.title, onclick: () => confirmRemove([p]) }, ic("trash", "Remove"))))));
   drawBar();
 }
 const names = (a) => a.length > 3 ? `${a[0].name} and ${a.length - 1} others` : a.map((x) => x.name).join(", ");
@@ -222,7 +223,7 @@ function zoteroBar() {
     if (!z.mode) return fill(bar, el("button", { class: "text", onclick: () => $("settings").click() }, "Connect Zotero"), " to bring in the papers of one of your collections.");
     if (!z.collection) return fill(bar, pick);
     fill(bar, "Linked to the Zotero collection ", el("strong", {}, z.collection_name), z.group_name && [" in ", el("strong", {}, z.group_name)], ". ",
-      el("button", { class: "text", onclick: () => zoteroSync() }, "Sync now"), " · ", el("button", { class: "text", onclick: () => confirmAgain(z.collection_name) }, "Import everything again"), " · ", pick);
+      el("button", { class: "text", onclick: () => zoteroSync() }, ic("refresh", "Sync now")), " · ", el("button", { class: "text", onclick: () => confirmAgain(z.collection_name) }, "Import everything again"), " · ", pick);
   }).catch(() => {});
   return bar;
 }
@@ -326,7 +327,7 @@ function confirmRemove(list, whole = false) {
 
 // ---- tabs ----
 function rail() {
-  fill($("rail"), TABS.map(([k, t]) => el("button", { class: k === "paper" ? "paperTab" : "", "data-tab": k, onclick: () => go(k) }, t, " ", el("span", { class: "n" }))));
+  fill($("rail"), TABS.map(([k, t, icon]) => el("button", { class: k === "paper" ? "paperTab" : "", "data-tab": k, onclick: () => go(k) }, ic(icon, t), " ", el("span", { class: "n" }))));
 }
 
 /** The number next to each tab, with what it counts. Tabs not listed, or not known yet, have none. */
@@ -351,8 +352,9 @@ export function counts() {
   if (!S.id) return;
   for (const b of $("rail").children) {
     const c = COUNTS[b.dataset.tab]?.(S.data);
-    b.querySelector(".n").textContent = c ? `(${short.format(c[0])})` : "";
-    b.title = c ? `${c[0].toLocaleString()} ${c[0] === 1 ? c[1] : c[2]}` : "";
+    b.querySelector(".n").textContent = c ? short.format(c[0]) : "";
+    const name = b.querySelector(".sr").textContent;
+    b.dataset.tip = c ? `${name}: ${c[0].toLocaleString()} ${c[0] === 1 ? c[1] : c[2]}` : name;
   }
 }
 /** Gets the numbers that need nothing beyond what the Overview asks for. The other tabs get theirs when they are opened. */
@@ -390,7 +392,8 @@ export function readingMode(on) {
   hidePop();
   if (on && narrow()) go("paper");
   b.toggle("focus", on);
-  $("focus").textContent = on ? "Leave reading mode" : "Reading mode";
+  fill($("focus"), ic(on ? "shrink" : "expand", on ? "Leave reading mode" : "Reading mode"));
+  $("focus").dataset.tip = on ? "Leave reading mode (Esc)" : "Reading mode: only the paper, on the whole screen (F11)";
   $("focus").setAttribute("aria-pressed", String(on));
   if (window.ipc) window.ipc.postMessage(on ? "fullscreen" : "window"); // the Windows app
   else if (on) document.documentElement.requestFullscreen?.().catch(() => {}); // refused: it fills the window instead
@@ -413,7 +416,7 @@ export async function load(box, key, path, draw, label = "Loading…") {
     const d = await fetchOnce(id, key, path);
     if (here()) { wait.remove(); draw(d); }
   } catch (e) {
-    if (here()) wait.replaceWith(el("div", { class: "warn" }, el("p", {}, e.message), el("button", { class: "text", onclick: () => go(tab) }, "Try again")));
+    if (here()) wait.replaceWith(el("div", { class: "warn" }, el("p", {}, e.message), el("button", { class: "text", onclick: () => go(tab) }, ic("refresh", "Try again"))));
   }
 }
 const flight = {};
@@ -457,9 +460,9 @@ function overview(box) {
       ["DOI", w.doi && link("https://doi.org/" + w.doi, w.doi)], ["arXiv", w.arxiv && link("https://arxiv.org/abs/" + w.arxiv, w.arxiv)],
     ].filter((r) => r[1]).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
     el("div", { class: "row" },
-      el("button", { class: "btn", onclick: () => citeDialog("Cite this paper", "ids=" + S.id) }, "Cite"),
+      el("button", { class: "btn", onclick: () => citeDialog("Cite this paper", "ids=" + S.id) }, ic("quote", "Cite")),
       p.has_pdf && pdfButton("Replace the PDF", "text"),
-      link(w.landing, "Publisher’s page"),
+      link(w.landing, ic("out", "Publisher’s page")),
       p.matched && el("button", { class: "text", onclick: matchDialog }, "Wrong paper?")),
   ].filter(Boolean));
 }
@@ -468,7 +471,7 @@ function overview(box) {
 function labelRow() {
   const row = el("div", { class: "row small" }), id = S.id;
   const draw = () => fill(row, chips(S.labels), S.labels.collections.length > 0 && el("span", { class: "soft" }, `In ${plural(S.labels.collections.length, "collection")}`),
-    el("button", { class: "text", onclick: () => organize([id], (r) => { if (S.id === id) { S.labels = r.labels[id] || NONE; draw(); } }) }, "Organize"));
+    el("button", { class: "text", onclick: () => organize([id], (r) => { if (S.id === id) { S.labels = r.labels[id] || NONE; draw(); } }) }, ic("tag", "Organize")));
   draw();
   return row;
 }
@@ -498,7 +501,7 @@ function pdfButton(label, cls) {
     f.append("file", pick.files[0]);
     try { say("Reading the PDF…"); const r = await api(`/papers/${id}/pdf`, f); say(""); if (S.id === id) show(r); } catch (e) { say(e.message, true); }
   } });
-  return [el("button", { class: cls, onclick: () => pick.click() }, label), pick];
+  return [el("button", { class: cls, onclick: () => pick.click() }, cls === "text" ? ic("upload", label) : label), pick];
 }
 
 function matchDialog() {
@@ -588,7 +591,7 @@ function score(box) {
     box.append(el("div", { class: "row" }, edit
       ? [el("button", { class: "solid", onclick: () => save(Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, +i.value || 0]))) }, "Save weights"),
         el("button", { class: "btn", onclick: () => save({}) }, "Use defaults"), el("button", { class: "btn", onclick: () => draw(d, false) }, "Cancel")]
-      : el("button", { class: "btn", onclick: () => draw(d, true) }, "Change weights")));
+      : el("button", { class: "btn", onclick: () => draw(d, true) }, ic("sliders", "Change weights"))));
     for (const g of [...new Set(d.metrics.map((m) => m.group))]) {
       box.append(el("section", {}, el("h3", {}, g), d.metrics.filter((m) => m.group === g).map((m) => el("div", { class: "metric" },
         el("span", {}, m.name),
@@ -612,7 +615,7 @@ function references(box, focusNo) {
       fill(out, list(items, { ref: true }), rest.length > 0 && el("section", {}, el("h3", { style: "margin-top:1.2rem" }, "Only in the printed list"),
         el("p", { class: "small soft" }, "No database record is linked to these. They are often websites, books or manuals."),
         el("ul", { class: "works" }, rest.map((r) => el("li", { "data-no": r.no }, el("span", {}, el("span", { class: "no" }, `[${r.no}]`), " ", r.text),
-          el("div", { class: "row small" }, pageChip(r.page), el("button", { class: "text", onclick: () => openPaper(refTitle(r.text)) }, "Search for it")))))));
+          el("div", { class: "row small" }, pageChip(r.page), el("button", { class: "text", onclick: () => openPaper(refTitle(r.text)) }, ic("search", "Search for it"))))))));
     };
     q.oninput = draw;
     const flag = el("div");
@@ -641,7 +644,7 @@ export function refTitle(t) {
 function citations(box) {
   const sorts = { "cited_by_count:desc": "Most cited", "publication_date:desc": "Newest", "publication_date:asc": "Oldest" };
   let sort = Object.keys(sorts)[0], page = 1, items = [];
-  const more = el("button", { class: "btn", onclick: () => { page++; next(); } }, "Show more");
+  const more = el("button", { class: "btn", onclick: () => { page++; next(); } }, ic("down", "Show more"));
   const out = el("div"), info = el("p", { class: "soft" });
   const sel = el("select", { "aria-label": "Sort", onchange: () => { sort = sel.value; page = 1; items = []; fill(out); next(); } }, Object.entries(sorts).map(([v, t]) => el("option", { value: v }, t)));
   const how = el("section", { class: "how" });
@@ -833,7 +836,7 @@ export async function showAuthor(id) {
         a.affiliations.length > 0 && el("section", { class: "sec" }, el("h3", {}, "Affiliations"), el("dl", { class: "facts small" }, a.affiliations.flatMap((x) => [el("dt", {}, x.from === x.to ? x.from : `${x.from}–${x.to}`), el("dd", {}, x.name)]))),
         bars(a.by_year, "Papers per year"),
         el("section", { class: "sec" }, el("div", { class: "row" }, el("h3", {}, "Published papers"), sel), list(items)),
-        items.length < d.total && el("button", { class: "btn", onclick: () => { page++; get(); } }, "Show more"),
+        items.length < d.total && el("button", { class: "btn", onclick: () => { page++; get(); } }, ic("down", "Show more")),
         el("p", { class: "small soft" }, "Profiles are put together automatically by OpenAlex and can mix up people who share a name."));
     } catch (e) { if (S.tab === "author:" + id) fill(box, back, el("p", { class: "warn" }, e.message)); }
   };
@@ -858,7 +861,7 @@ function topicForm(q, view) {
     S.paper.topic_query = i.value.trim();
     delete S.data.news; delete S.data.activity;
     go(view);
-  } }, i, el("button", { class: "btn" }, "Search topic"));
+  } }, i, el("button", { class: "btn" }, ic("search", "Search topic")));
 }
 const topicPath = (k) => `${k}?q=${encodeURIComponent(S.paper.topic_query)}`;
 const ext = (u, t) => safeUrl(u) ? el("a", { class: "t", href: u, target: "_blank", rel: "noopener noreferrer" }, t) : el("span", { class: "t" }, t);

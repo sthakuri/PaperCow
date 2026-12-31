@@ -14,10 +14,10 @@
   <form id="open" role="search">
     <label class="sr" for="q">Paper to open</label>
     <input id="q" autocomplete="off" spellcheck="false" placeholder="DOI, arXiv ID, link or title">
-    <button class="solid">Open paper</button>
+    <button class="solid" data-ic="go">Open paper</button>
   </form>
-  <label class="btn" tabindex="0" id="upLabel">Upload PDF<input id="file" type="file" accept="application/pdf,.pdf" hidden></label>
-  <button id="settings" class="btn">Settings</button>
+  <label class="btn" tabindex="0" id="upLabel" data-ic="upload">Upload PDF<input id="file" type="file" accept="application/pdf,.pdf" hidden></label>
+  <button id="settings" class="btn" data-ic="sliders">Settings</button>
 </header>
 <div id="status" role="status" aria-live="polite"></div>
 
@@ -29,18 +29,18 @@
   <div id="grip" role="separator" aria-orientation="vertical" aria-label="Resize panels" tabindex="0"></div>
   <section id="reader" aria-label="Paper">
     <div class="tools">
-      <button id="prev" class="btn" title="Previous page" aria-label="Previous page">‹</button>
+      <button id="prev" class="btn" data-ic="left">Previous page</button>
       <label class="pageno"><span class="sr">Page</span><input id="pageNo" inputmode="numeric" value="1"> of <span id="pageMax">?</span></label>
-      <button id="next" class="btn" title="Next page" aria-label="Next page">›</button>
-      <button id="back" class="btn" hidden>Back to where I was</button>
+      <button id="next" class="btn" data-ic="right">Next page</button>
+      <button id="back" class="btn" data-ic="undo" hidden>Back to where I was</button>
       <span class="gap"></span>
       <label class="sr" for="find">Find in paper</label>
       <input id="find" type="search" placeholder="Find in paper"><span id="findCount"></span>
-      <button id="zout" class="btn" aria-label="Zoom out">−</button>
-      <button id="zin" class="btn" aria-label="Zoom in">+</button>
-      <button id="fit" class="btn">Fit width</button>
-      <button id="focus" class="btn" aria-pressed="false" title="Only the paper, on the whole screen (F11)">Reading mode</button>
-      <button id="print" class="btn" title="Print this paper (Ctrl+P)">Print</button>
+      <button id="zout" class="btn" data-ic="zoomOut">Zoom out</button>
+      <button id="zin" class="btn" data-ic="zoomIn">Zoom in</button>
+      <button id="fit" class="btn" data-ic="fit">Fit width</button>
+      <button id="focus" class="btn" aria-pressed="false" data-ic="expand" data-tip="Reading mode: only the paper, on the whole screen (F11)">Reading mode</button>
+      <button id="print" class="btn" data-ic="print" data-tip="Print this paper (Ctrl+P)">Print</button>
     </div>
     <div class="tools" id="penBar" role="group" aria-label="Pen" hidden></div>
     <div class="stage"><div id="viewerBox"><div id="viewer" class="pdfViewer"></div></div><div id="noPdf" hidden></div></div>
