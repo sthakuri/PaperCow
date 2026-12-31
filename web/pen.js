@@ -1,6 +1,6 @@
 // The pen on the PDF: select, highlight, draw and erase. Fingers scroll, zoom and, held down, select. The mouse works as before.
 import { ic } from "./icons.js";
-import { S, say, flash } from "./app.js";
+import { S, say, flash, tell } from "./app.js";
 import { api, el, fill, svg } from "./ui.js";
 import { highlight, penColors, unhighlight } from "./notes.js";
 
@@ -116,7 +116,7 @@ export function createPen($, reader) {
     const id = paper;
     show(l);
     l.saved = api(`/papers/${id}/ink`, { page: l.page, color: l.color, width: l.width, points: l.points }).then((d) => { l.id = d.id; });
-    try { await l.saved; } catch (e) { if (paper === id) hide(l); say("That line could not be saved: " + e.message, true); }
+    try { await l.saved; tell(id, "ink"); } catch (e) { if (paper === id) hide(l); say("That line could not be saved: " + e.message, true); }
   }
   async function drop(l) {
     const id = paper;
@@ -125,6 +125,7 @@ export function createPen($, reader) {
       await l.saved?.catch(() => {}); // it may still be on its way
       const old = l.id;
       if (old) await api(`/papers/${id}/ink/${old}`, null, "DELETE");
+      if (old) tell(id, "ink");
       if (l.id === old) l.id = 0; // unless it was brought back meanwhile
     } catch (e) { if (paper === id) show(l); say("That line could not be erased: " + e.message, true); }
   }
@@ -133,11 +134,14 @@ export function createPen($, reader) {
     const id = S.id;
     if (paper !== id) { for (const l of lines) l.node?.remove(); lines = []; past = []; act = null; if (!bar.hidden) controls(); }
     paper = id;
+    const known = new Set(lines.map((l) => l.id).filter(Boolean));
     try {
       const d = await api(`/papers/${id}/ink`);
       if (paper !== id) return;
       // Keep what was drawn while the answer was on its way.
-      const have = new Set(lines.map((l) => l.id));
+      const have = new Set(lines.map((l) => l.id)), still = new Set(d.lines.map((l) => l.id));
+      // Lines erased elsewhere, where the same paper is open too.
+      for (const l of lines.filter((l) => known.has(l.id) && !still.has(l.id))) hide(l);
       lines = [...d.lines.filter((l) => !have.has(l.id)), ...lines];
       for (const page of box.querySelectorAll(".page")) if (page.querySelector("canvas")) draw(page, +page.dataset.pageNumber);
     } catch (e) { say(e.message, true); }

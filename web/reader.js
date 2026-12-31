@@ -34,9 +34,31 @@ export async function createReader(pdfjs, $, on) {
   const viewer = new PDFViewer({ container: box, viewer: $("viewer"), eventBus: bus, linkService: links, findController: finder });
   links.setViewer(viewer);
 
-  let doc = null, task = null, linked = false, cites = { max: 0 }, turn = 0, pending = null;
+  let doc = null, task = null, linked = false, cites = { max: 0 }, turn = 0, pending = null, key = 0, back = null, settled = null;
+
+  /** Where the user is: page, how far down it (in page heights), sideways, and zoom. */
+  function here() {
+    const page = doc && viewer.pagesCount && box.clientHeight && viewer.getPageView(viewer.currentPageNumber - 1)?.div;
+    if (!page?.offsetHeight) return null;
+    const p = page.getBoundingClientRect();
+    return { page: viewer.currentPageNumber, y: (box.getBoundingClientRect().top - p.top) / p.height, x: box.scrollLeft, zoom: viewer.currentScaleValue };
+  }
+  let noting;
+  function flush() { clearTimeout(noting); const h = !back && here(); if (h && key) on.place(key, h); }
+  box.addEventListener("scroll", () => { clearTimeout(noting); noting = setTimeout(flush, 250); }, { passive: true });
+  addEventListener("pagehide", flush);
+  function settle(p) {
+    const page = viewer.getPageView(Math.min(p.page, doc.numPages) - 1)?.div;
+    if (!page?.offsetHeight) return;
+    box.scrollTop += page.getBoundingClientRect().top - box.getBoundingClientRect().top + p.y * page.offsetHeight;
+    box.scrollLeft = p.x || 0;
+    settled = { p, top: box.scrollTop };
+  }
 
   function close() {
+    flush();
+    key = 0;
+    back = settled = null;
     turn++;
     pending = null;
     $("back").hidden = true;
@@ -48,8 +70,11 @@ export async function createReader(pdfjs, $, on) {
     doc = task = null;
   }
 
-  async function open(url, needText, style, words = {}) {
+  /** `id` and `at` say which paper it is and where to go on reading. */
+  async function open(url, needText, style, words = {}, id = 0, at = null) {
     close();
+    key = id;
+    back = at;
     cites = style;
     const me = turn;
     task = pdfjs.getDocument({ url, ...SOURCES });
@@ -81,7 +106,14 @@ export async function createReader(pdfjs, $, on) {
     }
   }
 
-  bus.on("pagesinit", () => { viewer.currentScaleValue = "page-width"; if (pending) { const p = pending; pending = null; jump(...p); } });
+  bus.on("pagesinit", () => {
+    viewer.currentScaleValue = back?.zoom || "page-width";
+    if (back && !pending) settle(back);
+    back = null;
+    if (pending) { const p = pending; pending = null; jump(...p); }
+  });
+  // Until now every page was taken to be as large as the first. Go again if that moved things and the user hasn't.
+  bus.on("pagesloaded", () => { if (settled && Math.abs(box.scrollTop - settled.top) < 2) settle(settled.p); settled = null; });
   bus.on("pagechanging", (e) => { $("pageNo").value = e.pageNumber; });
 
   const find = (query, extra = {}) => bus.dispatch("find", { source: window, type: "", query, caseSensitive: false, entireWord: false, highlightAll: false, findPrevious: false, matchDiacritics: false, ...extra });
@@ -397,6 +429,6 @@ export async function createReader(pdfjs, $, on) {
   let sizing;
   new ResizeObserver(() => { clearTimeout(sizing); sizing = setTimeout(() => { if (doc && viewer.pagesCount && viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width"; }, 120); }).observe(box);
 
-  return { open, close, jump, setMarks, markAt, selected, picture, sheet, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
+  return { open, close, flush, jump, setMarks, markAt, selected, picture, sheet, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
     items: async (n) => { if (!doc) throw new Error("no PDF"); return (await (await doc.getPage(n)).getTextContent()).items; } };
 }

@@ -19,6 +19,7 @@
   <label class="btn" tabindex="0" id="upLabel" data-ic="upload">Upload PDF<input id="file" type="file" accept="application/pdf,.pdf" hidden></label>
   <button id="settings" class="btn" data-ic="sliders">Settings</button>
 </header>
+<nav id="tabs" aria-label="Open papers" hidden></nav>
 <div id="status" role="status" aria-live="polite"></div>
 
 <main id="library" hidden></main>
@@ -39,12 +40,17 @@
       <button id="zout" class="btn" data-ic="zoomOut">Zoom out</button>
       <button id="zin" class="btn" data-ic="zoomIn">Zoom in</button>
       <button id="fit" class="btn" data-ic="fit">Fit width</button>
+      <button id="unpeek" class="btn" data-ic="close">Close the panel</button>
+      <button id="switch" class="btn" data-ic="stack" data-tip="Switch to or open a paper (Ctrl+K)">Switch paper</button>
+      <button id="split" class="btn" aria-pressed="false" data-ic="columns" data-tip="Read two papers side by side">Side by side</button>
       <button id="focus" class="btn" aria-pressed="false" data-ic="expand" data-tip="Reading mode: only the paper, on the whole screen (F11)">Reading mode</button>
       <button id="print" class="btn" data-ic="print" data-tip="Print this paper (Ctrl+P)">Print</button>
     </div>
     <div class="tools" id="penBar" role="group" aria-label="Pen" hidden></div>
     <div class="stage"><div id="viewerBox"><div id="viewer" class="pdfViewer"></div></div><div id="noPdf" hidden></div></div>
   </section>
+  <div id="grip2" role="separator" aria-label="Resize the two papers" tabindex="0" hidden></div>
+  <section id="second" aria-label="Second paper" hidden><div class="tools" id="secondBar"></div></section>
 </main>
 
 <div id="pop" role="dialog" aria-label="Reference" hidden></div>

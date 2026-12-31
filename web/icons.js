@@ -46,6 +46,7 @@ const PATHS = {
   map: circle(6, 7, 2.5) + circle(18, 6, 2.5) + circle(13, 18, 2.5) + "M8.5 6.8l7-.6M7.4 9.1l4.3 6.7M17.1 8.3l-3.1 7.4",
   bell: "M6 17v-6a6 6 0 0 1 12 0v6l2 1.5H4zM10 21.5h4",
   clipboard: "M9 5H6v16h12V5h-3M9 3h6v4H9zM9 14l2 2 4-4",
+  swap: "M7 4L3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7", stack: "M4 8h12v12H4zM8 8V4h12v12h-4",
   out: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6", send: "M4 4l17 8-17 8 3-8zM7 12h14",
   table: "M4 5h16v14H4zM4 10h16M10 5v14", flow: "M8 3h8v5H8zM3 16h7v5H3zM14 16h7v5h-7zM12 8v4M6.5 16v-4h11v4",
   forest: "M12 3v18M5 7h9M9 5.5v3M9 12h10M15 10.5v3M7 17h8M11 15.5v3",

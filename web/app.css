@@ -312,10 +312,72 @@ table.meta .acts .text{margin-inline:.25rem}
  .shelf li{grid-template-columns:1.8rem 3rem 1fr}
 }
 
+/* Open papers. */
+#tabs{display:flex;align-items:stretch;background:var(--sunk);border-bottom:1px solid var(--line)}
+#tabs .strip{display:flex;min-width:0;overflow-x:auto;scrollbar-width:thin}
+.tab{display:flex;flex:0 1 15rem;min-width:7rem;align-items:center;border-right:1px solid var(--line);border-top:3px solid transparent}
+.tab .name{flex:1;min-width:0;border:0;background:none;text-align:left;padding:.35rem 0 .35rem .8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tab .x,#tabs .more{border:0;background:none;padding:.3rem .5rem;color:var(--soft)}
+.tab .x .ic{width:1rem;height:1rem}
+.tab:hover,.tab .x:hover,#tabs .more:hover{background:var(--sheet);color:var(--ink)}
+.tab[data-on=true]{background:var(--sheet);border-top-color:var(--ink)}
+.tab[data-on=true] .name{font-weight:700}
+.tab[data-beside=true]{border-top-color:var(--future)}
+.found{display:grid;grid-template-columns:minmax(0,1fr);gap:.1rem;margin-top:.6rem;height:min(26rem,55vh);overflow:auto;align-content:start}
+#dlg>input[type=search]{width:100%;margin-top:.8rem}
+.found>p{margin:.5rem 0 .1rem}
+.hitRow{display:flex;align-items:center;gap:.3rem}
+.hitRow [role=option]{flex:1;min-width:0;display:flex;gap:.8rem;justify-content:space-between;align-items:baseline;border:0;background:none;border-radius:4px;text-align:left;padding:.4rem .6rem}
+.hitRow [role=option] .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hitRow [role=option] .small{flex:none}
+.hitRow [role=option]:hover{background:var(--sunk)}
+.hitRow [aria-selected=true]{background:var(--sunk);box-shadow:inset 3px 0 var(--future)}
+#dlg .found+.end{margin-top:1rem}
+
+/* Two papers side by side. */
+body:is(.split,.side) #find{flex:1 1 4.5rem;width:4.5rem;max-width:11rem}
+body:is(.split,.side) #reader>.tools{gap:.3rem}
+#switch,#unpeek{display:none}
+#second{display:flex;flex-direction:column;min-width:0;min-height:0}
+#second iframe{flex:1;border:0;width:100%;min-height:0}
+#secondBar strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#secondBar{flex-wrap:nowrap}
+#grip2{background:var(--line);cursor:col-resize;touch-action:none;flex:0 0 7px}
+#grip2:hover{background:var(--soft)}
+body.sizing iframe{pointer-events:none}
+body.split #desk{display:flex}
+body.split #rail{flex:0 0 4.2rem}
+body.split #panel{flex:0 1 var(--pw,29rem)}
+body.split #grip{flex:0 0 7px}
+body.split:not(.peek) :is(#panel,#grip){display:none}
+body.split #reader{flex:calc(1 - var(--share,.5)) 1 0}
+body.split #second{flex:var(--share,.5) 1 0}
+@media(any-pointer:coarse){#grip2,body.split #grip{flex-basis:18px}.tab{min-width:9rem}.tab .name{min-height:2.75rem}.tab .x{min-width:2.75rem;min-height:2.75rem}.hitRow [role=option]{min-height:2.75rem;align-items:center}}
+@media(max-width:900px),(max-width:1100px) and (orientation:portrait){
+ body.split #desk{flex-direction:column}
+ body.split #rail{flex:none}
+ #grip2{cursor:row-resize}
+ body.split #desk:not(.reading) :is(#second,#grip2){display:none}
+ body.split #desk:not(.reading) #panel{display:block;flex:1}
+ body.split #grip{display:none}
+}
+/* The second paper, in its frame. */
+body.side :is(.top,#tabs,#rail,#grip,#focus,#split){display:none!important}
+body.side #desk:not([hidden]){display:flex!important;flex-direction:column}
+body.side #desk #reader{display:flex!important;flex:1}
+body.side:not(.peek) #panel{display:none!important}
+body.side.peek #panel{display:block!important;flex:0 0 45%;border-bottom:2px solid var(--line)}
+body.side.peek #unpeek{display:inline-flex}
+
 /* Reading mode: nothing but the paper and its controls. */
 body.focus .top,body.focus #rail,body.focus #panel,body.focus #grip{display:none}
 body.focus #desk{display:flex;flex-direction:column}
 body.focus #desk #reader{display:flex;flex:1}
+body.focus #tabs{display:none}
+body.focus #switch{display:inline-flex}
+body.focus.split #desk{flex-direction:row}
+body.focus.split #desk #reader{flex:calc(1 - var(--share,.5)) 1 0}
+@media(max-width:900px),(max-width:1100px) and (orientation:portrait){body.focus.split #desk{flex-direction:column}}
 
 #printed{display:none}
 @media print{

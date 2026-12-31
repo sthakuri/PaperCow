@@ -1,6 +1,6 @@
 // Highlights and notes: the pop-ups over the PDF and the Notes panel.
 import { ic } from "./icons.js";
-import { S, say, go, counts, popAt, hidePop, markPages, picture } from "./app.js";
+import { S, say, go, counts, popAt, hidePop, markPages, picture, tell } from "./app.js";
 import { api, el, fill, pageChip } from "./ui.js";
 import { citeDialog } from "./cite.js";
 import { explain } from "./explain.js";
@@ -19,12 +19,18 @@ function took(id, d) {
 }
 const change = async (path, body, method) => {
   const id = S.id;
-  try { const d = await api(`/papers/${id}/notes${path}`, body, method); took(id, d); return d; } catch (e) { say(e.message, true); return null; }
+  try { const d = await api(`/papers/${id}/notes${path}`, body, method); took(id, d); tell(id, "notes"); return d; } catch (e) { say(e.message, true); return null; }
 };
 
 /** Add a highlight with a note. Resolves to null when it could not be saved. */
 export const addNote = (n) => change("", n);
 
+/** The notes were changed beside this, in the same paper. */
+export async function notesChanged() {
+  await loadNotes();
+  const p = document.getElementById("panel");
+  if (S.tab === "notes") p.offsetParent && !p.contains(document.activeElement) ? go("notes") : (S.stale = true);
+}
 export async function loadNotes() {
   const id = S.id;
   try { const d = await api(`/papers/${id}/notes`); if (S.id === id) { S.data.notes = d; counts(); markPages(d.notes); } } catch (e) { say(e.message, true); }

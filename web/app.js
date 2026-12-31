@@ -6,7 +6,7 @@ import { lineage, bars } from "./charts.js";
 import { renderChat, events } from "./chat.js";
 import { openSettings } from "./settings.js";
 import { searchView, compareView, askView, mapView } from "./across.js";
-import { notesView, loadNotes, offerHighlight, openMark } from "./notes.js";
+import { notesView, loadNotes, notesChanged, offerHighlight, openMark } from "./notes.js";
 import { citeDialog } from "./cite.js";
 import { followButton, followingView, updatesBar } from "./follow.js";
 import { reviewsView, reviewView } from "./review.js";
@@ -18,8 +18,12 @@ import { explainView } from "./explain.js";
 import { noText, scanBar } from "./ocr.js";
 import { printDialog } from "./print.js";
 import { createPen } from "./pen.js";
+import * as tabs from "./tabs.js";
 
 const $ = (id) => document.getElementById(id);
+/** True in the frame that shows the second of two papers side by side. Other papers are then opened by the window around it. */
+export const SIDE = location.search === "?side" && parent !== window;
+document.body.classList.toggle("side", SIDE);
 export const S = { id: 0, paper: null, watch: null, preprint: false, notes: [], tab: "overview", data: {} };
 
 const TABS = [
@@ -52,16 +56,17 @@ async function run(label, job) {
     show(r);
   } catch (e) { if (me === opening) say(e.message, true); }
 }
-export const openPaper = (input) => run("Looking up the paper and fetching its PDF…", () => api("/open", { input }));
+export const openPaper = (input) => SIDE ? parent.papercow.open(input) : run("Looking up the paper and fetching its PDF…", () => api("/open", { input }));
 
 function uploadPdf(file) {
   if (!file) return;
+  if (SIDE) return parent.papercow.upload(file);
   const f = new FormData();
   f.append("file", file);
   run(`Reading ${file.name}…`, () => api("/upload", f));
 }
 
-function choose(list, then) {
+export function choose(list, then) {
   const d = $("dlg");
   fill(d, el("h2", {}, "Which paper did you mean?"),
     el("ul", { class: "works" }, list.map((w) => work(w, { open: () => { d.close(); then(w); } }))),
@@ -71,14 +76,16 @@ function choose(list, then) {
 
 export function show(r) {
   const same = S.id === r.paper.id;
+  if (!same) reader.flush();
   Object.assign(S, { id: r.paper.id, paper: r.paper, watch: r.watch, labels: r.labels, preprint: r.preprint, scan: r.scan, notes: r.notes || [], data: {} });
-  if (!same) S.tab = "overview";
+  if (!same) S.tab = VIEWS[tabs.place(S.id)?.tab] ? tabs.place(S.id).tab : "overview";
   if (S.tab.startsWith("author:")) S.tab = "people";
   $("library").hidden = true;
   $("desk").hidden = false;
   document.title = r.paper.work.title + " | PaperCow";
   const want = "#paper=" + S.id;
   if (location.hash !== want) history.pushState(null, "", want);
+  SIDE ? parent.papercow.beside(r.paper) : tabs.seen(r.paper);
   $("q").value = "";
   if (!same) reader.setMarks([]);
   loadNotes();
@@ -112,6 +119,7 @@ function across(view, title) {
   reader.close();
   hidePop();
   S.id = 0;
+  tabs.draw();
   say("");
   document.title = title + " | PaperCow";
   $("desk").hidden = true;
@@ -132,11 +140,12 @@ export function openAt(id, page, quote) {
 /** Papers ticked in the library, for comparing or asking. Kept while the page is open. */
 const sel = new Set();
 
-async function library() {
+export async function library() {
   readingMode(false);
   reader.close();
   hidePop();
   S.id = 0;
+  tabs.draw();
   document.title = "PaperCow";
   $("desk").hidden = true;
   const box = $("library");
@@ -147,6 +156,7 @@ async function library() {
   if (S.id || box.hidden || location.hash.length > 1) return; // another page was opened meanwhile
   if (d.notice) say(d.notice, true);
   const papers = d.papers;
+  tabs.prune(papers.map((p) => p.id));
   if (!papers.length) {
     return fill(box, el("h1", {}, "Open your first paper"),
       el("p", { class: "sub" }, "Paste a DOI, arXiv ID, link or title above, or drop a PDF anywhere on this page."), zoteroBar(),
@@ -326,8 +336,15 @@ function confirmRemove(list, whole = false) {
 }
 
 // ---- tabs ----
+/** Beside a second paper there is little room, so the panel comes when a tab is chosen, and goes when it is chosen again. */
+function pickTab(k) {
+  const b = document.body.classList;
+  if (b.contains("split") && !narrow() && b.contains("peek") && S.tab === k) return b.remove("peek");
+  b.add("peek");
+  go(k);
+}
 function rail() {
-  fill($("rail"), TABS.map(([k, t, icon]) => el("button", { class: k === "paper" ? "paperTab" : "", "data-tab": k, onclick: () => go(k) }, ic(icon, t), " ", el("span", { class: "n" }))));
+  fill($("rail"), TABS.map(([k, t, icon]) => el("button", { class: k === "paper" ? "paperTab" : "", "data-tab": k, onclick: () => pickTab(k) }, ic(icon, t), " ", el("span", { class: "n" }))));
 }
 
 /** The number next to each tab, with what it counts. Tabs not listed, or not known yet, have none. */
@@ -374,6 +391,7 @@ export function go(tab, then) {
   for (const b of $("rail").children) b.setAttribute("aria-current", b.dataset.tab === tab);
   if (tab === "paper") return;
   S.tab = tab;
+  if (VIEWS[tab] && tab !== "explain") tabs.setPlace(S.id, { tab });
   S.stale = false;
   const box = $("panel");
   box.scrollTop = 0;
@@ -383,7 +401,7 @@ export function go(tab, then) {
   early();
 }
 /** One panel at a time, at the same widths as in app.css. */
-const narrow = () => matchMedia("(max-width:900px),(max-width:1100px) and (orientation:portrait)").matches;
+export const narrow = () => !SIDE && matchMedia("(max-width:900px),(max-width:1100px) and (orientation:portrait)").matches;
 
 /** Reading mode: only the paper, on the whole screen. */
 export function readingMode(on) {
@@ -400,6 +418,8 @@ export function readingMode(on) {
   else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (!on && S.stale && S.tab === "notes" && $("panel").offsetParent) go("notes");
 }
+/** Bring back the side panel, for something that opens in it. */
+export function showPanel() { readingMode(false); document.body.classList.add("peek"); }
 export function toPage(page, quote) {
   if (narrow()) go("paper");
   reader.jump(page, quote);
@@ -888,7 +908,7 @@ function activity(box) {
 }
 
 // ---- PDF ----
-const reader = await createReader(pdfjs, $, { cite: citePop, text: sendText, select: offerHighlight, mark: openMark, page: (div, n) => pen.draw(div, n), paint: (g, n, w, h) => pen.paint(g, n, w, h) });
+const reader = await createReader(pdfjs, $, { cite: citePop, text: sendText, select: offerHighlight, mark: openMark, page: (div, n) => pen.draw(div, n), paint: (g, n, w, h) => pen.paint(g, n, w, h), place: tabs.setPlace });
 const pen = createPen($, reader);
 
 async function sendText(pages) {
@@ -912,7 +932,7 @@ async function loadPdf() {
   }
   const words = S.scan.read.length ? await api(`/papers/${p.id}/ocr`).catch(() => ({})) : {};
   if (S.paper !== p) return;
-  try { await reader.open(`/api/papers/${p.id}/pdf?t=${p.text_chars}`, p.text_chars < 500, { max: p.printed_refs, round: p.cite_style === "(" }, words); } catch (e) { say("The PDF could not be displayed: " + e.message, true); }
+  try { await reader.open(`/api/papers/${p.id}/pdf?t=${p.text_chars}`, p.text_chars < 500, { max: p.printed_refs, round: p.cite_style === "(" }, words, p.id, S.jumpTo?.id === p.id ? null : tabs.place(p.id)?.page ? tabs.place(p.id) : null); } catch (e) { say("The PDF could not be displayed: " + e.message, true); }
   const j = S.jumpTo;
   if (j?.id === p.id) { S.jumpTo = null; toPage(j.page, j.quote); }
 }
@@ -953,7 +973,7 @@ async function citePop(find, x, y, jump) {
   const close = (f) => () => { hidePop(); f(); };
   fill(pop, el("strong", {}, w ? w.title : r.text), w && el("span", { class: "small soft" }, [names(w.authors), w.venue, year(w), w.cited_by != null && plural(w.cited_by, "citation")].filter(Boolean).join(", ")),
     el("div", { class: "row" }, el("button", { class: "solid", onclick: close(() => openPaper(w ? openKey(w) : refTitle(r.text))) }, w ? "Open paper" : "Search for it"),
-      el("button", { class: "btn", onclick: close(() => { if (jump) return jump(); readingMode(false); go("references", hit.no); }) }, jump ? "Go to entry" : "Show in list"),
+      el("button", { class: "btn", onclick: close(() => { if (jump) return jump(); showPanel(); go("references", hit.no); }) }, jump ? "Go to entry" : "Show in list"),
       safeUrl(w?.landing) && el("a", { href: w.landing, target: "_blank", rel: "noopener noreferrer" }, "Website")));
   place();
   pop.querySelector("button").focus({ preventScroll: true });
@@ -973,8 +993,20 @@ addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || $("dlg").open) return;
   // One thing at a time: the pop-up first, then the search words, then reading mode.
   if (!$("pop").hidden) hidePop();
-  else if (!(e.target === $("find") && $("find").value)) readingMode(false);
+  else if (!(e.target === $("find") && $("find").value)) SIDE ? parent.papercow.key(e) : readingMode(false);
 });
+if (SIDE) addEventListener("keydown", (e) => { if (e.key === "F11" || tabs.isShortcut(e)) { e.preventDefault(); e.stopImmediatePropagation(); parent.papercow.key(e); } }, true);
+$("unpeek").onclick = () => document.body.classList.remove("peek");
+
+// ---- the same paper may be open twice: side by side, or in another browser tab ----
+const others = new BroadcastChannel("papercow");
+export const tell = (id, what) => others.postMessage({ id, what });
+others.onmessage = ({ data }) => { if (data.id === S.id) data.what === "ink" ? pen.load() : notesChanged(); };
+/** What the two sides ask of each other. */
+window.papercow = {
+  open: openPaper, upload: uploadPdf, flush: reader.flush, beside: (p) => tabs.seen(p, true),
+  key: (e) => { window.focus(); dispatchEvent(new KeyboardEvent("keydown", { key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, cancelable: true })); },
+};
 // In a browser, Escape leaves full screen without telling the page which key it was.
 addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) readingMode(false); });
 $("print").onclick = () => printDialog(reader, pen.drawn());
@@ -999,4 +1031,5 @@ $("grip").onpointerup = $("grip").onpointercancel = () => { $("grip").onpointerm
 $("grip").onkeydown = (e) => { const d = { ArrowLeft: -30, ArrowRight: 30 }[e.key]; if (d) setWidth($("panel").offsetWidth + d); };
 
 rail();
+tabs.wire();
 route();

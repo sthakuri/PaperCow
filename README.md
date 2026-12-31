@@ -70,6 +70,12 @@ Most buttons and tabs are icons. To see the name of one, point at it, reach it w
 
 **Explain or translate a passage.** Select text in the PDF and choose **Explain** or **Translate**. The answer uses the rest of the paper as context, and you can save it as a note. This needs an AI model; without one, you get the abbreviations in the passage and related passages from the paper.
 
+**Several papers at once.** Every paper you open gets a tab, and stays there until you close it, also after a restart. PaperCow remembers the page, the zoom and the panel of each, so you go on where you were.
+
+- **Switch quickly:** press Ctrl+K (or the **+** next to the tabs) and type a few letters of a title or author. Open papers come first, the last one you used on top, so Ctrl+K and Enter goes back and forth between two. A DOI, arXiv ID, link or a new title is looked up.
+- **Side by side:** choose **Side by side** above the PDF, or press Ctrl+Enter in the switcher. Both papers can be scrolled, searched, highlighted and drawn on. Drag the bar between them to share the room, or swap them. The side panel hides to make room; choose one of its tabs to show it, and again to hide it.
+- **More keys:** Ctrl+Tab goes to the next tab and Alt+1 to Alt+9 to a certain one. In the Windows app, Ctrl+W closes a tab and Ctrl+Shift+T brings it back; a browser keeps these, and Ctrl+Tab, for itself. A click with the middle button also closes a tab.
+
 **Reading mode.** Choose **Reading mode** above the PDF, or press F11, to see only the paper, on the whole screen. The page controls and the pen tools stay. Press Esc or F11, or choose **Leave reading mode**, to go back. Things that open in a side panel, such as Explain, also bring the panels back.
 
 **Touch and pen.** On a touch screen such as a Microsoft Surface, buttons and lists are larger. On the page:
@@ -224,6 +230,7 @@ web/across.js     the library pages: search, compare, ask, map
 web/icons.js      the icons, and showing their names
 web/pen.js        the pen and its tools, and selecting with a finger
 web/map.js        the map, in 3D
+web/tabs.js       tabs, the switcher, and two papers side by side
 web/ocr.js        text recognition, run in the window with Tesseract
 web/tables.js     rows and columns of a table, from word positions
 web/figures.js, terms.js, explain.js, notes.js, cite.js, follow.js, review.js, meta.js, organize.js, backup.js, print.js  one per feature
