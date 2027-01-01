@@ -38,7 +38,7 @@ label.btn{cursor:pointer;margin-left:auto}
 #status .btn{margin-left:.8rem;padding:.1rem .6rem;color:var(--ink)}
 
 /* Icons in place of words. The words are still there for screen readers. */
-.ic{width:1.35rem;height:1.35rem;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.ic{width:1.6rem;height:1.6rem;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 :is(button,a,label):has(>.ic){position:relative;display:inline-flex;align-items:center;justify-content:center;gap:.35rem}
 :is(.btn,.solid):has(>.ic){padding:.35rem .6rem}
 .text:has(>.ic),a:not(.btn):has(>.ic){text-decoration:none;padding:.3rem;border-radius:4px;min-width:2rem;min-height:2rem}
@@ -58,7 +58,7 @@ label.btn{cursor:pointer;margin-left:auto}
 
 #desk{flex:1;min-height:0;display:grid;grid-template-columns:4.2rem var(--pw,29rem) 7px minmax(0,1fr)}
 #rail{display:flex;flex-direction:column;padding:.6rem 0;background:var(--sunk);overflow:auto}
-#rail button{border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:.1rem;flex:none;padding:.5rem 4px .5rem 0;border-left:4px solid transparent}
+#rail button{border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:.1rem;flex:none;padding:.375rem 4px .375rem 0;border-left:4px solid transparent}
 #rail button:hover{background:var(--sheet)}
 #rail button[aria-current=true]{background:var(--sheet);border-left-color:var(--ink);font-weight:700}
 #rail .n{color:var(--soft);font-weight:400;font-size:.8rem;line-height:1.1;font-variant-numeric:tabular-nums}
@@ -300,7 +300,7 @@ table.meta .acts .text{margin-inline:.25rem}
  .tools .btn,.tools input,.tools select{min-height:2.6rem;min-width:2.6rem}
  .tools{gap:.5rem}
  a.btn,label.btn{display:inline-flex;align-items:center}
- #rail button{padding-block:.62rem}
+ #rail button{padding-block:.49rem}
  #rail{overscroll-behavior:contain}
  #desk{grid-template-columns:4.2rem var(--pw,29rem) 18px minmax(0,1fr)}
  #grip{display:grid;place-content:center}
@@ -341,7 +341,7 @@ table.meta .acts .text{margin-inline:.25rem}
 .tab{display:flex;flex:0 1 15rem;min-width:7rem;align-items:center;border-right:1px solid var(--line);border-top:3px solid transparent}
 .tab .name{flex:1;min-width:0;border:0;background:none;text-align:left;padding:.35rem 0 .35rem .8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tab .x,#tabs .more{border:0;background:none;padding:.3rem .5rem;color:var(--soft)}
-.tab .x .ic{width:1rem;height:1rem}
+.tab .x .ic{width:1.2rem;height:1.2rem}
 .tab:hover,.tab .x:hover,#tabs .more:hover{background:var(--sheet);color:var(--ink)}
 .tab[data-on=true]{background:var(--sheet);border-top-color:var(--ink)}
 .tab[data-on=true] .name{font-weight:700}
