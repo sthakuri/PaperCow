@@ -241,6 +241,8 @@ web/icons.js      the icons, and showing their names
 web/outline.js    finding the sections of a PDF
 web/refs.js       mentions of figures and sections, and where those are on the page
 web/glance.js     showing them when pointed at
+web/steady.js     no blank pages: drawing ahead, small previews, and a
+                  smooth change from one paper to the next
 web/annotate.js   highlights and drawings for a copy of the PDF
 web/paper.js      white, sepia or dark pages
 web/sections.js   the list of sections, and going from one to the next

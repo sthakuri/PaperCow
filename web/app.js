@@ -49,14 +49,15 @@ export const flash = (t) => { say(t); statusTimer = setTimeout(() => say(""), 35
 let opening = 0;
 async function run(label, job) {
   const me = ++opening;
-  say(label);
+  // Most papers open at once, and a line that comes and goes would push the page down and up.
+  const slow = setTimeout(() => { if (me === opening) say(label); }, 400);
   try {
     const r = await job();
     if (me !== opening) return;
     say("");
     if (r.choices) return choose(r.choices, (w) => openPaper(openKey(w)));
     show(r);
-  } catch (e) { if (me === opening) say(e.message, true); }
+  } catch (e) { if (me === opening) say(e.message, true); } finally { clearTimeout(slow); }
 }
 export const openPaper = (input) => SIDE ? parent.papercow.open(input) : run("Looking up the paper and fetching its PDF…", () => api("/open", { input }));
 
@@ -65,7 +66,7 @@ function uploadPdf(file) {
   if (SIDE) return parent.papercow.upload(file);
   const f = new FormData();
   f.append("file", file);
-  run(`Reading ${file.name}…`, () => api("/upload", f));
+  run(`Reading ${file.name}…`, async () => { const r = await api("/upload", f); reader.forgetOthers(); return r; }); // one of them may have a new PDF
 }
 
 export function choose(list, then) {
@@ -521,7 +522,7 @@ function pdfButton(label, cls) {
     if (!pick.files[0]) return;
     const f = new FormData();
     f.append("file", pick.files[0]);
-    try { say("Reading the PDF…"); const r = await api(`/papers/${id}/pdf`, f); say(""); if (S.id === id) show(r); } catch (e) { say(e.message, true); }
+    try { say("Reading the PDF…"); const r = await api(`/papers/${id}/pdf`, f); reader.forgetOthers(); say(""); if (S.id === id) show(r); } catch (e) { say(e.message, true); }
   } });
   return [el("button", { class: cls, onclick: () => pick.click() }, cls === "text" ? ic("upload", label) : label), pick];
 }

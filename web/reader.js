@@ -1,6 +1,7 @@
 import { el, norm } from "./ui.js";
 import { outlineOf, headings, current } from "./outline.js";
 import { createGlance } from "./glance.js";
+import { createSteady } from "./steady.js";
 import { highlightOf, inkOf } from "./annotate.js";
 
 const V = new URL("./vendor/pdfjs/", import.meta.url).href;
@@ -36,8 +37,19 @@ export async function createReader(pdfjs, $, on) {
   const finder = new PDFFindController({ eventBus: bus, linkService: links });
   const viewer = new PDFViewer({ container: box, viewer: $("viewer"), eventBus: bus, linkService: links, findController: finder });
   links.setViewer(viewer);
+  const steady = createSteady(viewer, box, bus);
 
-  let doc = null, task = null, linked = false, cites = { max: 0 }, turn = 0, pending = null, key = 0, back = null, settled = null, source = "", figures = [];
+  /** The papers read last, by id, kept open so that going back to one is quick: {id, url, doc, task, linked, sections, previews}. The last is the newest. */
+  const kept = new Map(), KEEP = 3;
+  function forget(id) {
+    const p = kept.get(id);
+    if (!p) return;
+    kept.delete(id);
+    steady.drop(p);
+    p.task.destroy();
+  }
+
+  let doc = null, paper = null, loading = null, linked = false, cites = { max: 0 }, turn = 0, pending = null, key = 0, back = null, settled = null, source = "", figures = [];
 
   /** Where the user is: page, how far down it (in page heights), sideways, and zoom. */
   function here() {
@@ -60,8 +72,10 @@ export async function createReader(pdfjs, $, on) {
     settled = { p, top: box.scrollTop };
   }
 
-  function close() {
+  /** Take the paper out of the viewer. */
+  function empty() {
     flush();
+    steady.leave();
     key = 0;
     back = settled = null;
     turn++;
@@ -76,32 +90,49 @@ export async function createReader(pdfjs, $, on) {
     viewer.setDocument(null);
     links.setDocument(null);
     finder.setDocument(null);
-    task?.destroy();
-    doc = task = null;
+    loading?.destroy();
+    doc = paper = loading = null;
+  }
+  function close() {
+    empty();
+    steady.uncover();
+    for (const k of [...kept.keys()]) forget(k);
   }
 
   /** `id` and `place` say which paper it is and where to go on reading. */
   async function open(url, needText, style, words = {}, id = 0, place = null) {
-    close();
+    const again = key === id;
+    steady.hold();
+    empty();
+    if (again || kept.get(id)?.url !== url) forget(id); // opened again because something about it changed
     key = id;
     back = place;
     cites = style;
     source = url;
     const me = turn;
-    task = pdfjs.getDocument({ url, ...SOURCES });
-    let d;
-    try { d = await task.promise; } catch (e) { if (me !== turn) return; throw e; }
-    if (me !== turn) return;
-    const plain = d.getPage.bind(d);
-    d.getPage = async (n) => { const p = await plain(n); return words[n] ? withWords(p, words[n]) : p; };
-    doc = d;
-    linked = false;
-    // If the PDF already has clickable citations, use those instead of adding our own.
-    for (let i = 1; i <= Math.min(3, d.numPages) && !linked; i++) {
-      const a = await (await d.getPage(i)).getAnnotations();
-      linked = a.filter((x) => x.subtype === "Link" && x.dest).length > 3;
+    let p = kept.get(id);
+    if (!p) {
+      const task = loading = pdfjs.getDocument({ url, ...SOURCES });
+      try {
+        const d = await task.promise, plain = d.getPage.bind(d);
+        if (me !== turn) return;
+        d.getPage = async (n) => { const q = await plain(n); return words[n] ? withWords(q, words[n]) : q; };
+        p = { id, url, doc: d, task, linked: false, sections: null, previews: new Map() };
+        // If the PDF already has clickable citations, use those instead of adding our own.
+        for (let i = 1; i <= Math.min(3, d.numPages) && !p.linked; i++) {
+          const a = await (await d.getPage(i)).getAnnotations();
+          p.linked = a.filter((x) => x.subtype === "Link" && x.dest).length > 3;
+        }
+      } catch (e) { if (me !== turn) return; steady.uncover(); throw e; }
+      if (me !== turn) return;
+      loading = null;
     }
-    if (me !== turn) return;
+    kept.delete(id);
+    kept.set(id, p);
+    for (const k of [...kept.keys()].slice(0, -KEEP)) forget(k);
+    const d = doc = p.doc;
+    paper = p;
+    linked = p.linked;
     viewer.setDocument(d);
     links.setDocument(d);
     $("pageMax").textContent = d.numPages;
@@ -125,6 +156,7 @@ export async function createReader(pdfjs, $, on) {
     if (back && !pending) settle(back);
     back = null;
     if (pending) { const p = pending; pending = null; jump(...p); }
+    steady.use(paper);
   });
   // Until now every page was taken to be as large as the first. Go again if that moved things and the user hasn't.
   bus.on("pagesloaded", () => { if (settled && Math.abs(box.scrollTop - settled.top) < 2) settle(settled.p); settled = null; });
@@ -139,13 +171,15 @@ export async function createReader(pdfjs, $, on) {
   function remember() {
     const at = box.scrollTop;
     $("back").hidden = false;
-    $("back").onclick = () => { box.scrollTop = at; $("back").hidden = true; };
+    $("back").onclick = () => { steady.move(() => { box.scrollTop = at; }); $("back").hidden = true; };
   }
 
   // ---- sections ----
   /** In order: {title, level, page, x, y}, with y in page heights and x in page widths. `at` is the one last gone to, until the user scrolls. */
   let sections = [], at = null;
   async function findSections(d, me) {
+    const p = paper;
+    if (p.sections) { sections = p.sections; showSection(); return drawRefs(); }
     const found = [], sizes = new Map();
     const put = async (o, page, x, y) => {
       if (!sizes.has(page)) sizes.set(page, (await d.getPage(page)).getViewport({ scale: 1 }));
@@ -172,7 +206,7 @@ export async function createReader(pdfjs, $, on) {
       if (heads.length > found.length) { found.length = 0; for (const h of heads) await put(h, h.page, h.x, h.y); }
     }
     if (me !== turn) return;
-    sections = found.sort((a, b) => a.page - b.page);
+    sections = p.sections = found.sort((a, b) => a.page - b.page);
     showSection();
     drawRefs();
   }
@@ -189,10 +223,12 @@ export async function createReader(pdfjs, $, on) {
     const s = sections[i], page = s && viewer.pagesCount && viewer.getPageView(s.page - 1)?.div;
     if (!page) return;
     if (keep) remember();
-    box.scrollTop = topOf(s);
-    // Zoomed in, the heading may be in a column that is out of sight.
-    const x = page.offsetLeft + page.clientLeft + s.x * page.clientWidth;
-    if (x < box.scrollLeft || x > box.scrollLeft + 0.8 * box.clientWidth) box.scrollLeft = x - 24;
+    steady.move(() => {
+      box.scrollTop = topOf(s);
+      // Zoomed in, the heading may be in a column that is out of sight.
+      const x = page.offsetLeft + page.clientLeft + s.x * page.clientWidth;
+      if (x < box.scrollLeft || x > box.scrollLeft + 0.8 * box.clientWidth) box.scrollLeft = x - 24;
+    });
     at = { i, top: box.scrollTop };
     showSection();
   }
@@ -213,7 +249,7 @@ export async function createReader(pdfjs, $, on) {
     if (!doc) return;
     if (!viewer.pagesCount) { pending = [page, quote]; return; }
     remember();
-    viewer.currentPageNumber = Math.min(page, doc.numPages);
+    steady.move(() => { viewer.currentPageNumber = Math.min(page, doc.numPages); });
     countFor = "";
     $("find").value = $("findCount").textContent = "";
     if (!quote) return find("");
@@ -381,7 +417,7 @@ export async function createReader(pdfjs, $, on) {
     const s = getSelection();
     if (!s.rangeCount || s.isCollapsed) return "";
     const range = s.getRangeAt(0), pages = [...$("viewer").querySelectorAll(".page")].filter((p) => { const l = p.querySelector(".textLayer"); return l && range.intersectsNode(l); });
-    const from = pages.length === 1 && pages[0].querySelector("canvas");
+    const from = pages.length === 1 && pages[0].querySelector(".canvasWrapper canvas");
     if (!from) return "";
     const c = from.getBoundingClientRect(), rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.width < 0.98 * c.width);
     if (!rects.length) return "";
@@ -492,7 +528,7 @@ export async function createReader(pdfjs, $, on) {
     e.stopImmediatePropagation();
     let dest = decodeURIComponent(href.slice(1));
     if (dest.startsWith("[")) try { dest = JSON.parse(dest); } catch { /* a named destination */ }
-    const move = () => { remember(); links.goToDestination(dest); };
+    const move = async () => { remember(); steady.hold(700); await links.goToDestination(dest); steady.move(() => {}); };
     try {
       const near = await textAt(dest);
       const pick = (all) => {
@@ -528,7 +564,7 @@ export async function createReader(pdfjs, $, on) {
   }
 
   // ---- controls ----
-  const turnTo = (n) => { if (doc) viewer.currentPageNumber = Math.max(1, Math.min(doc.numPages, n || 1)); };
+  const turnTo = (n) => { if (doc) steady.move(() => { viewer.currentPageNumber = Math.max(1, Math.min(doc.numPages, n || 1)); }); };
   $("prev").onclick = () => turnTo(viewer.currentPageNumber - 1);
   $("next").onclick = () => turnTo(viewer.currentPageNumber + 1);
   $("pageNo").onchange = () => turnTo(+$("pageNo").value);
@@ -540,6 +576,6 @@ export async function createReader(pdfjs, $, on) {
   let sizing;
   new ResizeObserver(() => { clearTimeout(sizing); sizing = setTimeout(() => { if (doc && viewer.pagesCount && viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width"; }, 120); }).observe(box);
 
-  return { open, close, flush, jump, goSection, stepSection, setMarks, markAt, selected, picture, sheet, annotated, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
+  return { open, close, flush, forgetOthers: () => { for (const k of [...kept.keys()]) if (k !== key) forget(k); }, jump, goSection, stepSection, setMarks, markAt, selected, picture, sheet, annotated, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
     items: async (n) => { if (!doc) throw new Error("no PDF"); return (await (await doc.getPage(n)).getTextContent()).items; } };
 }
