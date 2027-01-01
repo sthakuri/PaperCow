@@ -31,6 +31,14 @@ export async function api(path, body, method) {
   return d;
 }
 
+/** Save something made on this page as a file. */
+export function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  el("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+export const fileName = (s, max = 200) => s.replace(/[^\p{L}\p{N}_.-]+/gu, "-").slice(0, max).toLowerCase().replace(/^-+|[-.]+$/g, "") || "paper";
+
 export const norm = (s) => String(s ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 export const plural = (n, w) => `${(+n).toLocaleString()} ${w}${+n === 1 ? "" : "s"}`;
 export const safeUrl = (u) => /^https?:\/\//i.test(u || "");

@@ -1,7 +1,7 @@
 // The Figures panel: every figure and table with its caption, and tables as CSV.
 import { ic } from "./icons.js";
 import { S, say, flash, load, itemsOf } from "./app.js";
-import { el, fill, pageChip, plural } from "./ui.js";
+import { el, fill, download, fileName, pageChip, plural } from "./ui.js";
 import { readTable, csv } from "./tables.js";
 import { noText } from "./ocr.js";
 
@@ -42,9 +42,5 @@ async function tableDialog(t) {
   d.showModal();
 }
 
-function save(text, name) {
-  // The mark at the start tells Excel that the file is UTF-8.
-  const url = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv" }));
-  el("a", { href: url, download: name.replace(/[^\w.-]+/g, "-").toLowerCase().replace(/^-+|[-.]+$/g, "") + ".csv" }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-}
+// The mark at the start tells Excel that the file is UTF-8.
+const save = (text, name) => download(new Blob(["\ufeff" + text], { type: "text/csv" }), fileName(name) + ".csv");

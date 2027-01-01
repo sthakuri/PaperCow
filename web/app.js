@@ -1,5 +1,5 @@
 import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
-import { el, fill, svg, api, work, openKey, year, tip, norm, plural, pageChip, safeUrl, STANCE } from "./ui.js";
+import { el, fill, svg, api, download, fileName, work, openKey, year, tip, norm, plural, pageChip, safeUrl, STANCE } from "./ui.js";
 import { ic } from "./icons.js";
 import { createReader } from "./reader.js";
 import { lineage, bars } from "./charts.js";
@@ -18,6 +18,7 @@ import { explainView } from "./explain.js";
 import { noText, scanBar } from "./ocr.js";
 import { printDialog } from "./print.js";
 import { createPen } from "./pen.js";
+import { wirePaper } from "./paper.js";
 import { sectionIs, wireSections } from "./sections.js";
 import * as tabs from "./tabs.js";
 
@@ -909,9 +910,11 @@ function activity(box) {
 }
 
 // ---- PDF ----
-const reader = await createReader(pdfjs, $, { cite: citePop, text: sendText, select: offerHighlight, mark: openMark, page: (div, n) => pen.draw(div, n), paint: (g, n, w, h) => pen.paint(g, n, w, h), place: tabs.setPlace, section: sectionIs });
+const reader = await createReader(pdfjs, $, { cite: citePop, text: sendText, select: offerHighlight, mark: openMark, page: (div, n) => pen.draw(div, n), paint: (g, n, w, h) => pen.paint(g, n, w, h), place: tabs.setPlace, section: sectionIs,
+  figures: async () => (S.paper.text_chars < 500 ? [] : (await fetchOnce(S.id, "figures", "figures")).items) });
 const pen = createPen($, reader);
 wireSections(reader);
+wirePaper();
 
 async function sendText(pages) {
   // The built-in extractor found nothing; use the text the browser can see.
@@ -942,6 +945,13 @@ async function loadPdf() {
 // ---- reference pop-up ----
 export function hidePop() { $("pop").hidden = true; }
 export const markPages = (notes) => reader.setMarks(notes);
+export const drawn = () => pen.drawn();
+/** Save a copy of the PDF that shows the highlights, notes and drawings in any reader. */
+export async function savePdf() {
+  const { bytes, lost } = await reader.annotated(pen.lines(), pen.inks);
+  download(new Blob([bytes], { type: "application/pdf" }), fileName(S.paper.work.title || "paper", 80) + "-with-notes.pdf");
+  return lost;
+}
 export const picture = () => reader.picture();
 export const pageNow = () => reader.pageNow();
 export const itemsOf = (page) => reader.items(page);

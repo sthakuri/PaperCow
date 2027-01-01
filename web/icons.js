@@ -25,6 +25,7 @@ const PATHS = {
   pulse: "M3 12h4l3-8 4 16 3-8h4",
   left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7", down: "M5 9l7 7 7-7",
   up: "M5 15l7-7 7 7", contents: "M4 6h16M8 12h12M8 18h12M4 12h.01M4 18h.01",
+  halfDark: circle(12, 12, 9) + "M12 3v18M12 7.5h7.5M12 12h9M12 16.5h7.5",
   back: "M20 12H4M10 6l-6 6 6 6", go: "M4 12h16M14 6l6 6-6 6",
   zoomIn: LENS + "M10.5 7.5v6M7.5 10.5h6", zoomOut: LENS + "M7.5 10.5h6", search: LENS,
   fit: "M3 4v16M21 4v16M6.5 12h11M9.5 9l-3 3 3 3M14.5 9l3 3-3 3",

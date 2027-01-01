@@ -27,8 +27,8 @@ export async function outlineOf(doc) {
   try { return flatten(await doc.getOutline()); } catch { return []; }
 }
 
-/** Text pieces as lines, in the order they come in. */
-function linesOf(items, page) {
+/** Text pieces as lines, in the order they come in. `gap` is the widest space in a line, in line heights: wide in the row of a table. */
+export function linesOf(items, page) {
   const out = [];
   let l = null, ended = true;
   for (const t of items) {
@@ -37,10 +37,11 @@ function linesOf(items, page) {
     if (!blank) {
       // The number of a heading can be a piece of its own, some way before the words.
       const goes = l && Math.abs(y - l.y) < 0.3 * l.h && x >= l.x1 - 1 && x - l.x1 < 3 * l.h;
-      if (!goes && (ended || Math.abs(y - l.y) > 0.6 * l.h)) out.push(l = { page, x, y, x1: x, h: 0, s: "", fonts: new Map(), lead: "" });
+      if (!goes && (ended || Math.abs(y - l.y) > 0.6 * l.h)) out.push(l = { page, x, y, x1: x, h: 0, s: "", fonts: new Map(), lead: "", gap: 0 });
       else if (x - l.x1 > 0.15 * l.h && !/\s$/.test(l.s)) l.s += " ";
       // "3.1 Speed. We measured": the words up to the full stop are the heading, when the type changes there.
       if (!l.lead && l.fonts.size && !l.fonts.has(t.fontName) && /\p{L}{2}.*\.\s*$/u.test(l.s)) { l.lead = tidy(l.s); l.by = [...l.fonts.keys()]; }
+      l.gap = Math.max(l.gap, (x - l.x1) / l.h || 0);
       l.h = Math.max(l.h, h);
       l.x1 = x + t.width;
       l.fonts.set(t.fontName, (l.fonts.get(t.fontName) || 0) + t.str.trim().length);

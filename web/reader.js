@@ -1,5 +1,7 @@
 import { el, norm } from "./ui.js";
 import { outlineOf, headings, current } from "./outline.js";
+import { createGlance } from "./glance.js";
+import { highlightOf, inkOf } from "./annotate.js";
 
 const V = new URL("./vendor/pdfjs/", import.meta.url).href;
 
@@ -35,7 +37,7 @@ export async function createReader(pdfjs, $, on) {
   const viewer = new PDFViewer({ container: box, viewer: $("viewer"), eventBus: bus, linkService: links, findController: finder });
   links.setViewer(viewer);
 
-  let doc = null, task = null, linked = false, cites = { max: 0 }, turn = 0, pending = null, key = 0, back = null, settled = null;
+  let doc = null, task = null, linked = false, cites = { max: 0 }, turn = 0, pending = null, key = 0, back = null, settled = null, source = "", figures = [];
 
   /** Where the user is: page, how far down it (in page heights), sideways, and zoom. */
   function here() {
@@ -66,6 +68,8 @@ export async function createReader(pdfjs, $, on) {
     pending = null;
     $("back").hidden = true;
     sections = [];
+    figures = [];
+    glance.reset();
     at = null;
     showSection();
     $("find").value = $("findCount").textContent = "";
@@ -82,6 +86,7 @@ export async function createReader(pdfjs, $, on) {
     key = id;
     back = place;
     cites = style;
+    source = url;
     const me = turn;
     task = pdfjs.getDocument({ url, ...SOURCES });
     let d;
@@ -101,7 +106,9 @@ export async function createReader(pdfjs, $, on) {
     links.setDocument(d);
     $("pageMax").textContent = d.numPages;
     $("pageNo").value = 1;
-    findSections(d, me).catch(() => {}); // the paper can be read without them
+    // The paper can be read without these.
+    findSections(d, me).catch(() => {});
+    on.figures().then((list) => { if (me === turn) { figures = list; drawRefs(); } }).catch(() => {});
     if (needText) {
       const pages = [];
       for (let i = 1; i <= d.numPages; i++) {
@@ -143,7 +150,7 @@ export async function createReader(pdfjs, $, on) {
     const put = async (o, page, x, y) => {
       if (!sizes.has(page)) sizes.set(page, (await d.getPage(page)).getViewport({ scale: 1 }));
       const v = sizes.get(page), [px, py] = v.convertToViewportPoint(x ?? v.viewBox[0], y ?? v.viewBox[3]), part = (n) => Math.max(0, Math.min(1, n)) || 0;
-      found.push({ title: o.title, level: o.level, page, x: x == null ? 0 : part(px / v.width), y: y == null ? 0 : part(py / v.height) });
+      found.push({ title: o.title, level: o.level, dest: typeof o.dest === "string" ? o.dest : "", page, x: x == null ? 0 : part(px / v.width), y: y == null ? 0 : part(py / v.height) });
     };
     for (const o of await outlineOf(d)) {
       try {
@@ -167,6 +174,7 @@ export async function createReader(pdfjs, $, on) {
     if (me !== turn) return;
     sections = found.sort((a, b) => a.page - b.page);
     showSection();
+    drawRefs();
   }
   const EDGE = 8; // room left above a heading
   const topOf = (s) => { const p = viewer.getPageView(s.page - 1)?.div; return p ? p.offsetTop + p.clientTop + s.y * p.clientHeight - EDGE : 0; };
@@ -194,6 +202,11 @@ export async function createReader(pdfjs, $, on) {
     if (by < 0 && !was && now >= 0 && box.scrollTop - topOf(sections[now]) > 48) return goSection(now);
     goSection(now + by, !was); // "Back to where I was" is where the stepping began
   }
+
+  // ---- what the text points to ----
+  const glance = createGlance(box, { doc: () => doc, sections: () => sections, figures: () => figures }, (to) => (to.section ? goSection(sections.indexOf(to.section)) : jump(to.page, to.figure.quote)));
+  function drawRefs() { for (const p of $("viewer").querySelectorAll(".page")) glance.draw(p); }
+  bus.on("textlayerrendered", ({ source }) => glance.draw(source.div));
 
   /** Go to a page and highlight a passage on it. */
   function jump(page, quote) {
@@ -268,6 +281,44 @@ export async function createReader(pdfjs, $, on) {
     for (const p of $("viewer").querySelectorAll(".page")) drawMarks(p, +p.dataset.pageNumber);
   }
 
+  /** Lay the words of a page out off the screen with the highlights on them, and hand over the highlights' boxes, in parts of the page. */
+  async function boxesOn(n, page, use) {
+    const { width, height } = page.getViewport({ scale: 1 });
+    const layer = el("div", { class: "textLayer" }), holder = el("div", { style: `position:fixed;left:-30000px;top:0;width:${width}px;height:${height}px;--scale-factor:1;--user-unit:1;--total-scale-factor:1` }, layer);
+    document.body.append(holder);
+    try {
+      await new pdfjs.TextLayer({ textContentSource: page.streamTextContent({ includeMarkedContent: true, disableNormalization: true }), container: layer, viewport: page.getViewport({ scale: 1 }) }).render();
+      drawMarks(holder, n);
+      for (const i of holder.querySelectorAll(HL + " i")) use(i, ...["left", "top", "width", "height"].map((k) => parseFloat(i.style[k]) / 100));
+    } finally { holder.remove(); }
+  }
+
+  /** A copy of the PDF with the highlights, their notes and the lines of the pen in it. `lost` counts highlights whose words weren't found. */
+  async function annotated(lines, inks) {
+    if (!doc) throw new Error("the PDF is still opening");
+    const d = doc, mine = marks.filter((m) => m.page && m.quote), all = [];
+    let lost = 0;
+    for (const n of new Set([...mine, ...lines].map((m) => m.page))) {
+      if (n > d.numPages) { lost += mine.filter((m) => m.page === n).length; continue; }
+      const page = await d.getPage(n), view = page.getViewport({ scale: 1 }), at = (x, y) => view.convertToPdfPoint(x, y), boxes = new Map();
+      const here = mine.filter((m) => m.page === n);
+      if (here.length) await boxesOn(n, page, (i, x, y, w, h) => {
+        const id = +i.dataset.id;
+        if (!boxes.has(id)) boxes.set(id, []);
+        boxes.get(id).push({ x: x * view.width, y: y * view.height, w: w * view.width, h: h * view.height });
+      });
+      for (const m of here) boxes.has(m.id) ? all.push(highlightOf(m, boxes.get(m.id), at)) : lost++;
+      for (const l of lines) if (l.page === n) all.push(inkOf(l, inks[l.color], view, at));
+    }
+    // A second copy of the file, so that the one on the screen stays as it is.
+    const other = pdfjs.getDocument({ url: source, ...SOURCES });
+    try {
+      const c = await other.promise;
+      all.forEach((a, i) => c.annotationStorage.setValue(`pdfjs_internal_editor_${i}`, a));
+      return { bytes: await c.saveDocument(), lost };
+    } finally { other.destroy(); }
+  }
+
   /** A page as a picture for the printer, sharp enough for small print. Sizes are in points. */
   async function sheet(n, withMarks) {
     const d = doc, page = await d.getPage(n), { width, height } = page.getViewport({ scale: 1 });
@@ -278,21 +329,13 @@ export async function createReader(pdfjs, $, on) {
     canvas.height = Math.round(viewport.height);
     await page.render({ canvas, viewport, intent: "print", background: "#fff" }).promise;
     if (withMarks && marks.some((m) => m.page === n && m.quote)) {
-      // Lay the words out off the screen, to find where the highlights go.
-      const layer = el("div", { class: "textLayer" }), holder = el("div", { style: `position:fixed;left:-30000px;top:0;width:${width}px;height:${height}px;--scale-factor:1;--user-unit:1;--total-scale-factor:1` }, layer);
-      document.body.append(holder);
-      try {
-        await new pdfjs.TextLayer({ textContentSource: page.streamTextContent({ includeMarkedContent: true, disableNormalization: true }), container: layer, viewport: page.getViewport({ scale: 1 }) }).render();
-        drawMarks(holder, n);
-        const g = canvas.getContext("2d");
-        g.setTransform(1, 0, 0, 1, 0, 0);
-        g.globalCompositeOperation = "multiply";
-        for (const i of holder.querySelectorAll(HL + " i")) {
-          const [x, y, w, h] = ["left", "top", "width", "height"].map((k) => parseFloat(i.style[k]) / 100);
-          g.fillStyle = getComputedStyle(i).backgroundColor;
-          g.fillRect(x * canvas.width, y * canvas.height, w * canvas.width, h * canvas.height);
-        }
-      } finally { holder.remove(); }
+      const g = canvas.getContext("2d");
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.globalCompositeOperation = "multiply";
+      await boxesOn(n, page, (i, x, y, w, h) => {
+        g.fillStyle = getComputedStyle(i).backgroundColor;
+        g.fillRect(x * canvas.width, y * canvas.height, w * canvas.width, h * canvas.height);
+      });
     }
     if (withMarks) on.paint(canvas.getContext("2d"), n, canvas.width, canvas.height);
     const blob = await new Promise((r) => canvas.toBlob(r));
@@ -385,6 +428,7 @@ export async function createReader(pdfjs, $, on) {
     if (!getSelection().isCollapsed || e.target.closest("a, button")) return;
     const m = markAt(e.target.closest(".page"), e.clientX, e.clientY);
     if (m) on.mark(m.mark, e.clientX, m.bottom);
+    else glance.click(e);
   });
 
   // ---- two fingers zoom the page, not the whole window ----
@@ -496,6 +540,6 @@ export async function createReader(pdfjs, $, on) {
   let sizing;
   new ResizeObserver(() => { clearTimeout(sizing); sizing = setTimeout(() => { if (doc && viewer.pagesCount && viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width"; }, 120); }).observe(box);
 
-  return { open, close, flush, jump, goSection, stepSection, setMarks, markAt, selected, picture, sheet, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
+  return { open, close, flush, jump, goSection, stepSection, setMarks, markAt, selected, picture, sheet, annotated, count: () => doc?.numPages || 0, marked: () => marks.some((m) => m.page && m.quote), pageNow: () => (doc ? viewer.currentPageNumber : 1),
     items: async (n) => { if (!doc) throw new Error("no PDF"); return (await (await doc.getPage(n)).getTextContent()).items; } };
 }

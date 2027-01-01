@@ -80,6 +80,12 @@ Most buttons and tabs are icons. To see the name of one, point at it, reach it w
 
 **Go from section to section.** The arrows next to the page controls go to the previous and next section or subsection in reading mode, and Alt+↑ and Alt+↓ do so at any time. The button beside them says which section you are in; choose it for a list of all of them. Outside reading mode, only the list is shown. **Back to where I was** returns to where you left off.
 
+**See a figure or section without leaving your place.** Point at "Figure 3", "Table 2" or "Section 4.1" in the text, where it has a dotted line under it, to see it in a small window. Click to go there. On a touch screen, tap to see it and choose **Go there**.
+
+**Color of the pages.** Choose **Color of the pages** above the PDF for white, sepia or dark pages. Only the screen changes: prints and the PDF stay as they are. On dark pages, pictures are dark too, so photos look unusual.
+
+**Save your highlights in the PDF.** In the Notes panel, choose **Save PDF with highlights** to get a copy of the PDF with your highlights, their notes and your drawings in it, for any PDF reader. The PDF in your library is not changed.
+
 **Touch and pen.** On a touch screen such as a Microsoft Surface, buttons and lists are larger. On the page:
 
 - **Fingers:** drag to scroll, pinch to zoom. Hold a finger on a word to select it, and keep it down and drag to select more. Tap a highlight to open it. In a chart or the map, the first tap says what a dot is and the second opens it.
@@ -189,7 +195,8 @@ The number next to a panel's name is how much is in it; for Score it is the scor
 - **A published version can be missed** when its title changed and neither arXiv nor Crossref links the two.
 - **Citations are only as good as the public record.** Check names, capitals and page numbers before you submit. Formatted styles are plain text, without italics.
 - **Sections come from the PDF's own outline.** Without one, PaperCow looks for headings by their numbers and type, so some can be missing or wrong. When it finds none, the section buttons are hidden.
-- **Highlights are kept by PaperCow, not written into the PDF.** Scans need their text recognized first.
+- **Highlights are kept by PaperCow, not written into the PDF in your library.** Save a copy to have them in a PDF. That copy leaves out notes about the whole paper, and highlights whose words aren't found on the page; PaperCow tells you when it does. A drawn line has one thickness there. Highlights already in a PDF are shown, but are not in the Notes panel. Scans need their text recognized first.
+- **Previews are cut out of the page by where the text is**, so one can show a little too much or too little. Figures and sections PaperCow didn't find have no preview.
 - **Drawings stay where you put them on the page.** If you replace the PDF with one laid out differently, highlights move with their words but drawings don't. Handwriting is not turned into text, and is not in the exported notes.
 - **Reviews take two screeners at most**, and each record counts as one report and one study.
 - **A meta-analysis is only as good as its numbers and the choice of studies.** You enter the numbers yourself, and PaperCow can't tell whether the studies are similar enough to combine. It doesn't offer Mantel-Haenszel or other methods for rare events, network meta-analysis or meta-regression. Meta-analyses are not part of the files you share with a second screener.
@@ -232,6 +239,10 @@ web/              the interface (no build step, packed into the program)
 web/across.js     the library pages: search, compare, ask, map
 web/icons.js      the icons, and showing their names
 web/outline.js    finding the sections of a PDF
+web/refs.js       mentions of figures and sections, and where those are on the page
+web/glance.js     showing them when pointed at
+web/annotate.js   highlights and drawings for a copy of the PDF
+web/paper.js      white, sepia or dark pages
 web/sections.js   the list of sections, and going from one to the next
 web/pen.js        the pen and its tools, and selecting with a finger
 web/map.js        the map, in 3D

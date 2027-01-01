@@ -101,6 +101,19 @@ body.focus:not(.split) #toc .now{display:block}
 .citeLayer button{position:absolute;pointer-events:auto;padding:0;border:0;border-bottom:2px solid var(--past);background:none}
 .citeLayer button:hover{background:color-mix(in srgb,var(--past) 25%,transparent)}
 
+.refLayer{position:absolute;inset:0;pointer-events:none;z-index:4}
+.refLayer i{position:absolute;border-bottom:1px dotted var(--past)}
+#pop.glance{width:auto;max-width:calc(100vw - 1rem);gap:.3rem;padding:.5rem .6rem}
+#pop.glance canvas{display:block;max-width:min(560px,calc(100vw - 2.5rem));max-height:60vh;background:#fff;border-radius:3px}
+/* The color of the pages. The filter turns all of a page, so highlights and drawings stay readable. */
+body[data-paper=dark] :is(.pdfViewer .page,#pop.glance canvas){filter:invert(.9) hue-rotate(180deg)}
+body[data-paper=sepia] .pdfViewer .page::before{content:"";position:absolute;inset:0;z-index:6;pointer-events:none;background:#f4e8cf;mix-blend-mode:multiply}
+body[data-paper=sepia] .pdfViewer .page{isolation:isolate}
+body[data-paper=sepia] #pop.glance canvas{filter:sepia(.35)}
+#pop.papers .btn{display:inline-flex;align-items:center;gap:.4rem}
+.sheet{width:1rem;height:1.2rem;border:1px solid var(--soft);border-radius:2px;background:#fff}
+.sheet.sepia{background:#f4e8cf}.sheet.dark{background:#1a1a1a}
+
 .lead{font-size:1.02rem}
 .names{display:flex;flex-wrap:wrap;gap:.1rem .9rem}
 .facts{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1rem}

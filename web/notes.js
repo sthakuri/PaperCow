@@ -1,7 +1,7 @@
 // Highlights and notes: the pop-ups over the PDF and the Notes panel.
 import { ic } from "./icons.js";
-import { S, say, go, counts, popAt, hidePop, markPages, picture, tell } from "./app.js";
-import { api, el, fill, pageChip } from "./ui.js";
+import { S, say, flash, savePdf, drawn, go, counts, popAt, hidePop, markPages, picture, tell } from "./app.js";
+import { api, el, fill, pageChip, plural } from "./ui.js";
 import { citeDialog } from "./cite.js";
 import { explain } from "./explain.js";
 
@@ -97,11 +97,20 @@ export function notesView(box) {
   }
   const t = el("textarea", { rows: 3, placeholder: "A note about the whole paper", "aria-label": "A note about the whole paper" });
   const add = el("form", { class: "stack", onsubmit: async (e) => { e.preventDefault(); if (t.value.trim()) await change("", { note: t.value }); } }, t, el("div", { class: "row" }, el("button", { class: "btn" }, ic("plus", "Add note"))));
-  const list = d.notes;
+  const list = d.notes, whole = list.filter((n) => !n.page).length;
+  const pdf = S.paper.has_pdf && (list.length > whole || drawn()) && el("button", { class: "btn", "data-tip": "Save a copy of the PDF with your highlights, notes and drawings in it", onclick: async () => {
+    pdf.disabled = true;
+    say("Writing the PDF…");
+    try {
+      const lost = await savePdf(), not = [lost && `${plural(lost, "highlight")} whose words were not found on the page`, whole && `${plural(whole, "note")} about the whole paper`].filter(Boolean);
+      not.length ? say(`Saved a copy of the PDF, without ${not.join(" and ")}.`) : flash("Saved a copy of the PDF");
+    } catch (e) { say("The PDF could not be written: " + e.message, true); }
+    pdf.disabled = false;
+  } }, ic("paper", "Save PDF with highlights"), " PDF");
   box.append(el("h2", {}, "Notes"),
     el("p", { class: "small soft" }, "Select text in the PDF to highlight it or attach a note. Everything is saved on this computer."),
-    list.length > 0 && el("div", { class: "row" }, el("a", { class: "btn", href: `/api/papers/${id}/notes.md`, download: "" }, ic("download", "Save as Markdown")),
-      el("button", { class: "text", onclick: () => citeDialog("Cite this paper", "ids=" + id) }, ic("quote", "Cite this paper"))) || "", add,
+    (list.length > 0 || pdf) && el("div", { class: "row" }, pdf, list.length > 0 && el("a", { class: "btn", href: `/api/papers/${id}/notes.md`, download: "" }, ic("download", "Save as Markdown")),
+      list.length > 0 && el("button", { class: "text", onclick: () => citeDialog("Cite this paper", "ids=" + id) }, ic("quote", "Cite this paper"))) || "", add,
     list.length ? el("ul", { class: "notes" }, list.map(row)) : el("p", { class: "soft" }, "No highlights or notes yet."));
 }
 

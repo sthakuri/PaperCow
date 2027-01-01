@@ -3,6 +3,7 @@ import { ic } from "./icons.js";
 import { S, say, flash, tell } from "./app.js";
 import { api, el, fill, svg } from "./ui.js";
 import { highlight, penColors, unhighlight } from "./notes.js";
+import { rgb } from "./annotate.js";
 
 const TOOLS = { select: "Select text", highlight: "Highlight", draw: "Draw", erase: "Erase" };
 const FACES = { select: "select", highlight: "highlight", draw: "pencil", erase: "eraser" };
@@ -310,5 +311,7 @@ export function createPen($, reader) {
   box.addEventListener("touchend", (e) => { clearTimeout(timer); if (held && e.cancelable) e.preventDefault(); held = null; }, { passive: false });
   box.addEventListener("touchcancel", () => { clearTimeout(timer); held = null; });
 
-  return { load, draw, paint, drawn: () => lines.length > 0 };
+  return { load, draw, paint, drawn: () => lines.length > 0,
+    /** The lines as they are saved, and the colors by name, for a copy of the PDF. */
+    lines: () => lines, inks: Object.fromEntries(Object.entries(INKS).map(([k, c]) => [k, rgb(c)])) };
 }
