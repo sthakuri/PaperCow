@@ -96,6 +96,11 @@ body.focus:not(.split) #toc .now{display:block}
 #noPdf{position:absolute;inset:0;background:var(--desk);display:grid;place-content:center;padding:2rem;gap:.8rem;justify-items:start}
 #noPdf p{max-width:32rem}
 #noPdf .row{display:flex;gap:.5rem;flex-wrap:wrap}
+/* A small picture of the page, until it is drawn, and the paper being left, until the next one is ready. */
+.pdfViewer .page{isolation:isolate}
+.pdfViewer .page>canvas.small{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+.pdfViewer .page:has(>canvas.small)::after{display:none!important}
+.cover{position:absolute;top:0;left:0;overflow:hidden;pointer-events:none;background:var(--desk)}
 .pdfViewer .page{border:0;margin:10px auto;box-shadow:0 0 0 1px var(--line)}
 .citeLayer{position:absolute;inset:0;pointer-events:none;z-index:4}
 .citeLayer button{position:absolute;pointer-events:auto;padding:0;border:0;border-bottom:2px solid var(--past);background:none}
@@ -397,6 +402,7 @@ body.focus .top,body.focus #rail,body.focus #panel,body.focus #grip{display:none
 body.focus #desk{display:flex;flex-direction:column}
 body.focus #desk #reader{display:flex;flex:1}
 body.focus #tabs{display:none}
+body.focus #status{position:fixed;inset:auto 0 0;z-index:20;border-top:1px solid var(--line)}
 body.focus #switch{display:inline-flex}
 body.focus.split #desk{flex-direction:row}
 body.focus.split #desk #reader{flex:calc(1 - var(--share,.5)) 1 0}
