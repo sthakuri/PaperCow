@@ -1,5 +1,5 @@
 import { el, norm } from "./ui.js";
-import { flatten, headings, current } from "./outline.js";
+import { outlineOf, headings, current } from "./outline.js";
 
 const V = new URL("./vendor/pdfjs/", import.meta.url).href;
 
@@ -145,7 +145,7 @@ export async function createReader(pdfjs, $, on) {
       const v = sizes.get(page), [px, py] = v.convertToViewportPoint(x ?? v.viewBox[0], y ?? v.viewBox[3]), part = (n) => Math.max(0, Math.min(1, n)) || 0;
       found.push({ title: o.title, level: o.level, page, x: x == null ? 0 : part(px / v.width), y: y == null ? 0 : part(py / v.height) });
     };
-    for (const o of flatten(await d.getOutline())) {
+    for (const o of await outlineOf(d)) {
       try {
         const dest = typeof o.dest === "string" ? await d.getDestination(o.dest) : o.dest, kind = dest?.[1]?.name;
         if (!dest) continue;

@@ -2,6 +2,8 @@
 // Nothing here touches the page itself, so it can be tested alone.
 
 const NAMED = /^(?:abstract|introduction|background|related works?|(?:materials and )?methods?|methodology|approach|evaluation|experiments?|results?(?: and discussion)?|discussion|limitations?|threats to validity|conclusions?|conclusions? and future work|future work|acknowledge?ments?|data availability(?: statement)?|references|bibliography|literature cited|appendix|appendices)[.:]?$/i;
+// Names that are also used for columns of a table. Where sections have numbers, one of these without a number is no section.
+const COLUMN = /^(?:background|related works?|(?:materials and )?methods?|methodology|approach|evaluation|experiments?|results?(?: and discussion)?|discussion)[.:]?$/i;
 const NUMBER = /^(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+(\p{L}.*)$/u;
 const ROMAN = /^([IVX]{1,5})\.\s+(\p{L}.*)$/u;
 const LETTER = /^([A-Z](?:\.\d{1,2}){0,2})\.?\s+(\p{L}.*)$/u;
@@ -20,6 +22,11 @@ export function flatten(outline) {
   return walk(top, 0).filter((o) => o.title && o.dest);
 }
 
+/** The outline of an open PDF. A damaged one counts as none, so that the headings are looked at instead. */
+export async function outlineOf(doc) {
+  try { return flatten(await doc.getOutline()); } catch { return []; }
+}
+
 /** Text pieces as lines, in the order they come in. */
 function linesOf(items, page) {
   const out = [];
@@ -30,8 +37,10 @@ function linesOf(items, page) {
     if (!blank) {
       // The number of a heading can be a piece of its own, some way before the words.
       const goes = l && Math.abs(y - l.y) < 0.3 * l.h && x >= l.x1 - 1 && x - l.x1 < 3 * l.h;
-      if (!goes && (ended || Math.abs(y - l.y) > 0.6 * l.h)) out.push(l = { page, x, y, x1: x, h: 0, s: "", fonts: new Map() });
+      if (!goes && (ended || Math.abs(y - l.y) > 0.6 * l.h)) out.push(l = { page, x, y, x1: x, h: 0, s: "", fonts: new Map(), lead: "" });
       else if (x - l.x1 > 0.15 * l.h && !/\s$/.test(l.s)) l.s += " ";
+      // "3.1 Speed. We measured": the words up to the full stop are the heading, when the type changes there.
+      if (!l.lead && l.fonts.size && !l.fonts.has(t.fontName) && /\p{L}{2}.*\.\s*$/u.test(l.s)) { l.lead = tidy(l.s); l.by = [...l.fonts.keys()]; }
       l.h = Math.max(l.h, h);
       l.x1 = x + t.width;
       l.fonts.set(t.fontName, (l.fonts.get(t.fontName) || 0) + t.str.trim().length);
@@ -45,13 +54,20 @@ function linesOf(items, page) {
   return out;
 }
 
+/** Leaves out what stands at the same height on several pages and differs only in its numbers: the line with the page number. */
+function withoutRunning(lines) {
+  const same = new Map(), key = (l) => l.s.replace(/\d+/g, "#");
+  for (const l of lines) { const k = key(l); if (!same.has(k)) same.set(k, []); same.get(k).push(l); }
+  return lines.filter((l) => new Set(same.get(key(l)).filter((o) => Math.abs(o.y - l.y) < 0.5 * l.h).map((o) => o.page)).size < 3);
+}
+
 /** Headings of a PDF without an outline. `pages` holds the text pieces of each page.
  *  Gives {title, level, page, x, y}, with x and the top of the line y in the PDF's own units. */
 export function headings(pages) {
-  const lines = pages.flatMap((items, i) => {
+  const lines = withoutRunning(pages.flatMap((items, i) => {
     const own = linesOf(items, i + 1);
     return own.some((l) => /^(?:table of )?contents$/i.test(l.s)) ? [] : own; // it lists the headings, but isn't where they are
-  }), used = new Map();
+  })), used = new Map();
   for (const l of lines) for (const [f, n] of l.fonts) { const k = f + " " + l.h.toFixed(1); used.set(k, (used.get(k) || 0) + n); }
   if (!used.size) return [];
   const [most] = [...used].sort((a, b) => b[1] - a[1])[0], cut = most.lastIndexOf(" "), body = most.slice(0, cut), high = +most.slice(cut + 1);
@@ -62,15 +78,22 @@ export function headings(pages) {
   const fits = (l, words) => l.s.length < 120 && /\p{L}{2}/u.test(words) && !/[{};=]/.test(words) && (flat ? titled(words) && words.length < 70 : apart(l));
   const style = (l) => [...l.fonts.keys()].sort().join() + " " + l.h.toFixed(1) + shouts(l.s);
 
-  // Numbers have to go up one by one, which leaves out list items, axis labels and lines of code. One may be missed.
+  // The head of a table: words set alike, side by side. Two headings side by side are in two columns, so half a page apart.
+  const width = Math.max(...lines.map((l) => l.x1)) - Math.min(...lines.map((l) => l.x));
+  const inTable = (l) => lines.some((o) => o !== l && o.page === l.page && Math.abs(o.y - l.y) < 0.3 * l.h && Math.abs(o.x - l.x) < 0.4 * width && style(o) === style(l));
+  const named = (l) => NAMED.test(l.s) && (flat || (apart(l) && !inTable(l)));
+  // Lines of code are numbered without a gap: 4, 5, 6. Between two headings there is text.
+  const inCode = (i, m) => /^\d+$/.test(m[1]) && [-1, 1].some((d) => lines[i + d]?.page === lines[i].page && +/^\d+(?![.\d])/.exec(lines[i + d].s)?.[0] === +m[1] + d);
+
+  // Numbers have to go up one by one, which leaves out list items and axis labels. One may be missed.
   const after = (n, last) => n > last && n <= last + 2;
   const out = [], at = [0, 0, 0, 0];
   let kind = "", tail = false;
   const add = (l, i, level) => {
     const next = lines[i + 1];
-    let title = l.s;
+    let title = l.lead ? l.lead.replace(/\.$/, "") : l.s;
     // A long heading goes on in the next line.
-    if (!flat && next && next.page === l.page && style(next) === style(l) && l.y - next.y > 0 && l.y - next.y < 1.6 * l.h && !NAMED.test(next.s) && ![NUMBER, ROMAN, LETTER].some((r) => r.test(next.s)) && title.length + next.s.length < 160)
+    if (!flat && !l.lead && next && next.page === l.page && style(next) === style(l) && l.y - next.y > 0 && l.y - next.y < 1.6 * l.h && !NAMED.test(next.s) && ![NUMBER, ROMAN, LETTER].some((r) => r.test(next.s)) && title.length + next.s.length < 160)
       title = /\p{L}-$/u.test(title) ? title.slice(0, -1) + next.s : title + " " + next.s;
     out.push({ title, level, page: l.page, x: l.x, y: l.y + l.h });
   };
@@ -83,13 +106,13 @@ export function headings(pages) {
   };
   let numbered = 0;
   lines.forEach((l, i) => {
-    if (NAMED.test(l.s) && (flat || apart(l))) {
+    if (named(l)) {
       add(l, i, 0);
-      if (/^(?:ref|bib|lit|app)/i.test(l.s) && !tail) { tail = true; at.fill(0); }
+      if (/^(?:ref|bib|lit|append)/i.test(l.s) && !tail) { tail = true; at.fill(0); }
       return;
     }
     let m;
-    if (kind !== "roman" && !tail && (m = NUMBER.exec(l.s)) && fits(l, m[2]) && count(m[1].split(".").map(Number))) kind = "number";
+    if (kind !== "roman" && !tail && (m = NUMBER.exec(l.lead || l.s)) && !inCode(i, m) && (fits(l, m[2]) || (l.lead && m[1].includes(".") && !l.by.includes(body) && l.h > 0.88 * high)) && count(m[1].split(".").map(Number))) kind = "number";
     else if (kind !== "number" && !tail && (m = ROMAN.exec(l.s)) && fits(l, m[2]) && count([roman(m[1])])) kind = "roman";
     else if (kind === "roman" && (m = LETTER.exec(l.s)) && !m[1].includes(".") && fits(l, m[2]) && count([at[0], m[1].charCodeAt(0) - 64])) { /* A. under I. */ }
     // After the references come appendices.
@@ -98,18 +121,19 @@ export function headings(pages) {
     numbered++;
     add(l, i, kind === "roman" && !ROMAN.test(l.s) ? 1 : kind === "roman" ? (at[1] ? 1 : 0) : m[1].split(".").length - 1);
   });
-  if (numbered > 1 || flat) return out;
+  if (numbered > 1) return out.filter((h) => !COLUMN.test(h.title));
+  if (flat) return out;
 
   // No numbers: headings are set like the well-known ones, such as Results.
-  const known = lines.filter((l) => NAMED.test(l.s) && apart(l) && !/^abstract/i.test(l.s)), looks = new Set(known.map(style)), times = new Map();
+  const known = lines.filter((l) => named(l) && !/^abstract/i.test(l.s)), looks = new Set(known.map(style)), times = new Map();
   for (const l of lines) times.set(l.s, (times.get(l.s) || 0) + 1);
   if (known.length < 2) return out;
   out.length = 0;
   for (let i = 0; i < lines.length; i++) {
-    const l = lines[i], named = NAMED.test(l.s) && apart(l);
-    if (!named && (!looks.has(style(l)) || !/\p{L}{3}/u.test(l.s) || l.s.length > 120 || times.get(l.s) > 2)) continue;
+    const l = lines[i], known = named(l);
+    if (!known && (!looks.has(style(l)) || inTable(l) || !/\p{L}{3}/u.test(l.s) || l.s.length > 120 || times.get(l.s) > 2)) continue;
     const was = out.length && out.at(-1);
-    if (was && was.page === l.page && !named && was.title.endsWith(l.s)) continue; // the second line of the one before
+    if (was && was.page === l.page && !known && was.title.endsWith(l.s)) continue; // the second line of the one before
     add(l, i, 0);
   }
   return out;

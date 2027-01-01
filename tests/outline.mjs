@@ -1,7 +1,7 @@
 // Finding the sections of a paper. Run with: node --test tests/outline.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { flatten, headings, current } from "../web/outline.js";
+import { flatten, outlineOf, headings, current } from "../web/outline.js";
 
 const at = (str, y, font = "body", h = 10, x = 50) => ({ str, width: str.length * h * 0.45, height: h, fontName: font, hasEOL: true, transform: [h, 0, 0, h, x, y] });
 const text = (y) => at("running text of the paper that goes on over the full width of the column", y);
@@ -32,6 +32,36 @@ test("a printed table of contents is passed over, and a paper without headings h
   const toc = [at("Contents", 760, "bold"), at("1 Introduction 2", 740, "bold"), at("2 Method 3", 720, "bold")];
   assert.deepEqual(short(headings([toc, [at("1 Introduction", 760, "bold"), text(740)], [at("2 Method", 760, "bold"), text(740)]])), [[0, "1 Introduction", 2], [0, "2 Method", 3]]);
   assert.deepEqual(headings([[text(700), text(690)], []]), []);
+});
+const titles = (...pages) => headings(pages).map((h) => h.title);
+test("a line that only says Approach doesn't end the numbered sections", () => {
+  assert.deepEqual(titles([at("1 Introduction", 760, "bold"), text(740), at("Approach", 720, "bold"), text(700), at("2 Setup", 680, "bold"), text(660), at("3 Findings", 640, "bold"), text(620)]), ["1 Introduction", "2 Setup", "3 Findings"]);
+});
+test("the line with the page number on top of each page is no section", () => {
+  const top = (n) => at(`${n} Ann Smith and Bo Jones`, 790, "sans");
+  assert.deepEqual(titles([top(1), at("1 Introduction", 760, "bold"), text(740)], [top(2), text(740), at("2 Method", 700, "bold"), text(680)], [top(3), text(740), at("3 Results", 700, "bold"), text(680)], [top(4), text(740)]), ["1 Introduction", "2 Method", "3 Results"]);
+});
+test("numbered lines of code are no sections", () => {
+  const code = ["1 if ready", "2 run", "3 else", "4 wait", "5 end"].map((s, i) => at(s, 600 - 12 * i, "code"));
+  assert.deepEqual(titles([at("1 Introduction", 760, "bold"), text(740), at("2 Design", 720, "bold"), text(700), ...code, text(520), at("3 Results", 500, "bold"), text(480), at("4 Conclusion", 460, "bold"), text(440)]), ["1 Introduction", "2 Design", "3 Results", "4 Conclusion"]);
+});
+test("a heading in the first line of its paragraph ends at its full stop, but not inside the heading", () => {
+  const run = (n, title, y) => [{ ...at(`${n} ${title}.`, y, "bold"), hasEOL: false }, at("Cows read all day and", y, "body", 10, 250), text(y - 12)];
+  assert.deepEqual(titles([at("1 Results", 760, "bold"), text(740), ...run("1.1", "Speed", 720), ...run("1.2", "Ease of Use", 680), at("1.3 RQ1. How Much They Read", 640, "bold"), text(620)]), ["1 Results", "1.1 Speed", "1.2 Ease of Use", "1.3 RQ1. How Much They Read"]);
+});
+test("the head of a table is no section, with or without numbers", () => {
+  const head = (y) => [at("Approach", y, "bold"), at("Results", y, "bold", 10, 150), at("Cost", y, "bold", 10, 220)];
+  assert.deepEqual(titles([at("1 Introduction", 760, "bold"), text(740), ...head(700), text(680), at("2 Findings", 660, "bold"), text(640)]), ["1 Introduction", "2 Findings"]);
+  assert.deepEqual(titles([at("Introduction", 760, "bold"), text(740), ...head(700), text(680), at("Discussion", 660, "bold"), text(640)]), ["Introduction", "Discussion"]);
+});
+test("headings side by side in two columns both count", () => {
+  const p = [at("Results", 760, "bold"), text(740), { ...at("Discussion", 760, "bold"), transform: [10, 0, 0, 10, 380, 760] }, { ...text(740), transform: [10, 0, 0, 10, 380, 740] }];
+  assert.deepEqual(titles(p), ["Results", "Discussion"]);
+});
+test("a damaged outline counts as none", async () => {
+  assert.deepEqual(await outlineOf({ getOutline: async () => { throw new Error("bad XRef entry"); } }), []);
+  assert.deepEqual(await outlineOf({ getOutline: async () => null }), []);
+  assert.deepEqual(await outlineOf({ getOutline: async () => [{ title: "Intro", dest: "a", items: [] }] }), [{ title: "Intro", dest: "a", level: 0 }]);
 });
 test("the section being read, also when the next column starts higher up", () => {
   assert.equal(current([100, 500, 900], 50), -1);
